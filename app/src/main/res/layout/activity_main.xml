@@ -21,6 +21,21 @@
         android:text="@string/status_idle"
         android:textAppearance="?attr/textAppearanceLabelMedium" />
 
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/previewCard"
+        android:layout_width="match_parent"
+        android:layout_height="160dp"
+        android:layout_marginHorizontal="16dp"
+        android:visibility="gone"
+        app:cardCornerRadius="12dp">
+
+        <androidx.camera.view.PreviewView
+            android:id="@+id/preview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:scaleType="fitCenter" />
+    </com.google.android.material.card.MaterialCardView>
+
     <ScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"

@@ -36,6 +36,7 @@ class AppSettings(context: Context) {
         private const val KEY_LANG = "target_lang"
         private const val KEY_PARTNER_LANG = "partner_lang"
         private const val KEY_DIALOG = "dialog_mode"
+        private const val KEY_IMAGE_ASSIST = "image_assist"
         private const val KEY_HOTWORDS = "hotwords"
 
         /** 服务端建议热词不超过 1000 条 */
@@ -121,6 +122,11 @@ class AppSettings(context: Context) {
     var dialogMode: Boolean
         get() = prefs.getBoolean(KEY_DIALOG, false)
         set(value) = prefs.edit().putBoolean(KEY_DIALOG, value).apply()
+
+    /** 画面辅助：会话声明音频+图像输入，会话中由取景推帧消歧义。开始会话时定死。 */
+    var imageAssist: Boolean
+        get() = prefs.getBoolean(KEY_IMAGE_ASSIST, false)
+        set(value) = prefs.edit().putBoolean(KEY_IMAGE_ASSIST, value).apply()
 
     /** 对话模式的另一头语言，即「对方」的译文语言。 */
     var partnerLanguage: String

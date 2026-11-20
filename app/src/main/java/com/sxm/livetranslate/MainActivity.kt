@@ -14,6 +14,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import com.sxm.livetranslate.camera.ImageAssist
 import com.sxm.livetranslate.databinding.ActivityMainBinding
 import com.sxm.livetranslate.databinding.DialogSettingsBinding
 import com.sxm.livetranslate.databinding.RowSubtitleBinding
@@ -41,6 +42,14 @@ class MainActivity : AppCompatActivity() {
     private var renderScheduled = false
     private var revealing = false
     private var pendingStartAfterPermission = false
+    private var imageAssist: ImageAssist? = null
+    private var cameraPermissionRequested = false
+
+    private val cameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (!granted) toast(getString(R.string.camera_permission_needed))
+            syncCamera(requestPermission = false)
+        }
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
@@ -99,6 +108,7 @@ class MainActivity : AppCompatActivity() {
 
         clearRows()
         updateLangPair()
+        updatePreviewCardHeight()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -162,8 +172,53 @@ class MainActivity : AppCompatActivity() {
             state !is TranslateManager.UiState.Finishing &&
             state !is TranslateManager.UiState.Switching
         updateLangPair()
+        syncCamera()
         if (state is TranslateManager.UiState.Error && state.message.isNotBlank()) {
             showSessionError(state.message)
+        }
+    }
+
+    /** 画面辅助的取景只在「开关打开 + 会话在跑 + 界面在前台」时存在，不跑就收掉。 */
+    private fun syncCamera(requestPermission: Boolean = true) {
+        val state = viewModel.state.value
+        val running = state is TranslateManager.UiState.Active ||
+            state is TranslateManager.UiState.Reconnecting ||
+            state is TranslateManager.UiState.MicPaused ||
+            state is TranslateManager.UiState.Switching
+        if (!settings.imageAssist || !running) {
+            imageAssist?.stop()
+            binding.previewCard.visibility = View.GONE
+            return
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            binding.previewCard.visibility = View.GONE
+            if (requestPermission && !cameraPermissionRequested) {
+                cameraPermissionRequested = true
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+            return
+        }
+        binding.previewCard.visibility = View.VISIBLE
+        val assist = imageAssist ?: ImageAssist(
+            this,
+            binding.preview,
+            onFrame = { viewModel.sendImage(it) },
+            onUnavailable = {
+                binding.previewCard.visibility = View.GONE
+                toast(getString(R.string.image_assist_no_camera))
+            },
+        ).also { imageAssist = it }
+        assist.start(this)
+    }
+
+    private fun updatePreviewCardHeight() {
+        val density = resources.displayMetrics.density
+        val cardWidth = resources.displayMetrics.widthPixels - (32 * density).toInt()
+        binding.previewCard.layoutParams = binding.previewCard.layoutParams.apply {
+            height = cardWidth * 9 / 16
         }
     }
 
@@ -341,6 +396,7 @@ class MainActivity : AppCompatActivity() {
             selectedPartner = AppSettings.LANGUAGES[position]
         }
         dialog.switchDialog.isChecked = settings.dialogMode
+        dialog.switchImageAssist.isChecked = settings.imageAssist
         dialog.tilPartnerLang.isEnabled = settings.dialogMode
         dialog.switchDialog.setOnCheckedChangeListener { _, checked ->
             dialog.tilPartnerLang.isEnabled = checked
@@ -364,7 +420,22 @@ class MainActivity : AppCompatActivity() {
                     selectedPartner
                 }
                 settings.partnerLanguage = selectedPartner.code
+                val imageChanged = settings.imageAssist != dialog.switchImageAssist.isChecked
+                settings.imageAssist = dialog.switchImageAssist.isChecked
                 updateLangPair()
+                if (imageChanged) {
+                    cameraPermissionRequested = false
+                    if (viewModel.state.value.let {
+                            it is TranslateManager.UiState.Active ||
+                                it is TranslateManager.UiState.Reconnecting ||
+                                it is TranslateManager.UiState.MicPaused
+                        }
+                    ) {
+                        // session.update 只能发一次，开关改动必须等下一次建连
+                        toast(getString(R.string.image_assist_next_session))
+                    }
+                    syncCamera()
+                }
                 if (samePartner && settings.dialogMode) {
                     toast(getString(R.string.dialog_partner_same_hint, selectedPartner.displayName))
                 }
@@ -384,6 +455,18 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         /** 剩余零头不超过这个字数就一次补齐，避免结尾拖尾 */
         const val REVEAL_TAIL_SNAP = 2
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncCamera(requestPermission = false)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // 相机只在前台跑：切走就停帧，避免后台持续推图烧 token
+        imageAssist?.stop()
+        binding.previewCard.visibility = View.GONE
     }
 
     override fun onDestroy() {

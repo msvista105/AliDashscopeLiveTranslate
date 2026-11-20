@@ -31,6 +31,8 @@ class LiveTranslateClient(
     private val translatedBytesAlreadyWritten: Long = 0L,
     /** 重连时麦克风 WAV 已写入的字节数，用于把服务端输入轨偏移换算到同一条轨上。 */
     private val sourceBytesAlreadyWritten: Long = 0L,
+    /** 是否把这条会话声明成「音频 + 图像」；session.update 只能发一次，建连时定死。 */
+    private val imageInput: Boolean = false,
 ) {
     enum class State { IDLE, CONNECTING, ACTIVE, FINISHING, CLOSED }
 
@@ -170,7 +172,23 @@ class LiveTranslateClient(
         session.put("input_audio_format", "pcm")
         session.put("output_audio_format", "pcm")
         session.put("sample_rate", 16000)
+        if (imageInput) {
+            // 不显式声明时服务端只处理音频；图像输入靠这个字段打开
+            session.put("input_modalities", JSONArray().put("audio").put("video"))
+        }
         return JSONObject().put("type", "session.update").put("session", session).toString()
+    }
+
+    /** 推一帧 JPEG 辅助音频翻译；和音频一样，只在这条连接 ACTIVE 时发送。 */
+    fun sendImage(jpeg: ByteArray) {
+        if (state != State.ACTIVE) return
+        val payload = JSONObject()
+            .put("type", "input_image_buffer.append")
+            .put("image", Base64.encodeToString(jpeg, Base64.NO_WRAP))
+        try {
+            send(payload.toString())
+        } catch (_: IllegalStateException) {
+        }
     }
 
     fun sendAudio(pcm16k: ByteArray) {

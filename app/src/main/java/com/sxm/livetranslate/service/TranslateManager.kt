@@ -142,6 +142,11 @@ class TranslateManager private constructor(context: Context) {
         }
     }
 
+    /** 画面辅助：把取景帧透传给当前连接，会话没在跑时静默丢弃。 */
+    fun sendImage(jpeg: ByteArray) {
+        client?.sendImage(jpeg)
+    }
+
     fun start() {
         if (isRunning) return
         if (!settings.isReady()) {
@@ -231,6 +236,7 @@ class TranslateManager private constructor(context: Context) {
             onTransportFailure = { msg -> scope.launch { handleTransportFailure(msg, fatalOnFailure) } },
             translatedBytesAlreadyWritten = translatedBytesWritten,
             sourceBytesAlreadyWritten = micBytesWritten,
+            imageInput = settings.imageAssist,
         )
         client = c
         try {

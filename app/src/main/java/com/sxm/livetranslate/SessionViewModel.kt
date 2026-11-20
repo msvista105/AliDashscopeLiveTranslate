@@ -23,6 +23,8 @@ class SessionViewModel(app: Application) : AndroidViewModel(app) {
 
     fun switchDirection() = manager.switchDirection()
 
+    fun sendImage(jpeg: ByteArray) = manager.sendImage(jpeg)
+
     override fun onCleared() {
         // 会话由前台 Service + Manager 单例持有，ViewModel 销毁不结束会话
     }
