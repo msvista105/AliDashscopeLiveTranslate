@@ -53,4 +53,42 @@
     <string name="srt_exported_to">字幕已导出到录音目录</string>
     <string name="session_segment_count">%1$d 句</string>
     <string name="session_duration_format">%1$d 分钟</string>
+
+    <!-- 合规：同意门禁 -->
+    <string name="consent_title">隐私保护提示</string>
+    <string name="consent_summary">欢迎使用实时翻译。我们非常重视你的个人信息与隐私保护。在使用前请务必阅读并充分理解《隐私政策》与《用户协议》的全部条款。</string>
+    <string name="consent_detail">本应用将你主动录入的语音（开启画面辅助时还包括摄像头图像）实时上传至阿里云百炼进行识别与翻译，为此需要麦克风、相机与通知权限。翻译历史、录音与设置仅保存在本机。在你点击“同意并继续”之前，我们不会初始化任何功能、不会采集任何个人信息。你可随时在“关于”中查阅隐私政策、个人信息收集清单与第三方 SDK 清单，或清除全部本地数据。</string>
+    <string name="agree_continue">同意并继续</string>
+    <string name="decline_exit">不同意并退出</string>
+
+    <!-- 合规：关于页与文档 -->
+    <string name="about">关于</string>
+    <string name="about_version">版本 %1$s</string>
+    <string name="privacy_policy">隐私政策</string>
+    <string name="user_agreement">用户协议</string>
+    <string name="personal_info_list">个人信息收集清单</string>
+    <string name="sdk_list">第三方 SDK 清单</string>
+    <string name="filing_app">App 备案号：待填写</string>
+    <string name="filing_icp">ICP 备案号：待填写</string>
+    <string name="filing_algo">算法备案编号（生成合成类）：待填写</string>
+    <string name="about_ai_note">本应用的译文与译音由人工智能生成，仅供参考，不代表任何专业意见。</string>
+    <string name="recordings_note">录音与导出字幕保存在本机应用专属目录（recordings），删除会话或清除全部数据会一并删除。</string>
+    <string name="wipe_data">清除全部本地数据</string>
+    <string name="wipe_confirm">将删除本机全部翻译历史、录音文件、导出字幕与设置（含 API Key），此操作不可恢复。是否继续？</string>
+    <string name="wipe_done">已清除全部本地数据</string>
+
+    <!-- 合规：AI 生成标识 -->
+    <string name="ai_generated_notice">译文由人工智能生成，仅供参考</string>
+
+    <!-- 合规：权限用途说明 -->
+    <string name="permission_rationale_title">权限用途说明</string>
+    <string name="mic_rationale_msg">实时翻译需要使用麦克风录制你的语音，并经加密通道上传至阿里云百炼进行识别与翻译。录音会保存在本机以便回放，可随时删除。</string>
+    <string name="notif_rationale_msg">通知权限用于在后台或锁屏时显示翻译状态前台服务通知，并提供停止按钮。</string>
+    <string name="camera_rationale_title">相机权限用途说明</string>
+    <string name="camera_rationale_msg">画面辅助需要使用后置摄像头取景，每秒将 1 帧图像上传至阿里云百炼以消除翻译歧义。图像可能包含周围环境中他人的人脸或隐私信息，请谨慎对准。图像不在本机留存，仅在前台且会话进行时推帧。</string>
+    <string name="permission_continue">继续</string>
+
+    <!-- 合规：画面辅助图像上传单独同意 -->
+    <string name="image_assist_consent_title">开启画面辅助</string>
+    <string name="image_assist_consent_msg">开启后，开始翻译时每秒会将 1 帧摄像头图像上传至阿里云百炼。图像可能拍到他人人脸或周围隐私信息，请确保已获相关人员同意并谨慎对准。图像仅用于辅助翻译、不在本机留存。是否开启？</string>
 </resources>

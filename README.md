@@ -27,6 +27,7 @@ Android 实时语音翻译 App。手机麦克风拾音，通过阿里云百炼�
 
 ```bash
 ./gradlew assembleDebug          # Windows / Git Bash: sh ./gradlew assembleDebug
+./gradlew testDebugUnitTest      # 协议层 MockWebServer 单测（纯 JVM）
 ```
 
 产物在 `app/build/outputs/apk/debug/app-debug.apk`，装到设备：
@@ -119,7 +120,7 @@ UI       MainActivity · history.HistoryActivity · history.SessionDetailActivit
 - **P0 结构化存储与历史** —— 完成，真机端到端验收通过（识别、翻译、字幕、落库、回放、导出 SRT 全链路）
 - **P1 韧性与观感** —— 断线重连、音频焦点、WakeLock 已完成；字幕打字机效果与渲染节流、贴底滚动已完成，真机视觉验证待做
 - **P2 特色功能** —— 热词/术语表（`translation.corpus.phrases`）已完成并联网验证生效；字幕与音频时间轴对齐回放已完成（模拟器用本地 WAV + SQLite 验证双轨高亮、按句跳转、SRT 真实时长），原声起止改用服务端 `audio_start_ms` / `audio_end_ms` 后真机验收通过；双语对话模式已完成（切方向走收尾重开，模拟器一次会话内连切三次验证通过：连接不断、会话仍一条、`target_lang` 跟随最后一次方向、原声录音连续；已显示字幕的连续性待真机验证）；画面辅助（摄像头版，`input_modalities` + `input_image_buffer.append`，1 fps、长边 ≤640）已完成，模拟器验证：会话保持 Active、取景正常、推帧不被拒；歧义消解效果待真机
-- **P3 发布准备** —— API Key 迁移 EncryptedSharedPreferences 已完成（旧明文设置首次启动自动迁移并清空）；待做：Release 签名 + ProGuard、MockWebServer 协议单测
+- **P3 发布准备** —— API Key 迁移 EncryptedSharedPreferences 已完成（旧明文设置首次启动自动迁移并清空）；MockWebServer 协议单测已完成（`app/src/test/.../LiveTranslateClientTest.kt`，10 项覆盖 URL、握手时序、`session.update` 字段、事件与时间轴偏移、错误/传输失败、发送门控、收尾等待）；待做：Release 签名 + ProGuard 收尾
 
 ## 安全
 

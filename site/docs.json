@@ -1,0 +1,11 @@
+{
+  "docs": [
+    { "id": "readme",   "file": "README.md",           "title": "概览" },
+    { "id": "arch",     "file": "01-架构总览.md",       "title": "01 · 架构总览" },
+    { "id": "modules",  "file": "02-模块说明.md",       "title": "02 · 模块说明" },
+    { "id": "flow",     "file": "03-核心流程与时序.md", "title": "03 · 核心流程与时序" },
+    { "id": "model",    "file": "04-类图与数据模型.md", "title": "04 · 类图与数据模型" },
+    { "id": "protocol", "file": "05-通信协议规范.md",   "title": "05 · 通信协议规范" },
+    { "id": "config",   "file": "06-资源与配置.md",     "title": "06 · 资源与配置" }
+  ]
+}

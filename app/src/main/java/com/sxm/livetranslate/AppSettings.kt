@@ -118,6 +118,11 @@ class AppSettings(context: Context) {
 
     fun isReady(): Boolean = apiKey.isNotBlank()
 
+    /** 清除全部设置（含 API Key），用于"清除全部本地数据"。 */
+    fun clearAll() {
+        prefs.edit().clear().apply()
+    }
+
     /** 双语对话：会话中可一键把译文语言换成对方语言，两人各听自己懂的那种。 */
     var dialogMode: Boolean
         get() = prefs.getBoolean(KEY_DIALOG, false)

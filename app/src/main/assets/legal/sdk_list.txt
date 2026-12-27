@@ -1,0 +1,46 @@
+实时翻译 第三方 SDK / 服务清单
+
+1. 阿里云百炼 DashScope（Qwen LiveTranslate）
+   提供方：阿里云计算有限公司
+   类型：云端生成式人工智能服务（经 OkHttp 以 WebSocket 直连其 API，非本地集成 SDK）
+   收集信息：你主动发送的语音音频；开启画面辅助时的摄像头图像
+   目的：语音识别、翻译与译文语音合成
+   合规：算法备案信息与合作协议见上架材料 store-materials/sdk-list.md
+
+2. OkHttp / Okio
+   提供方：Square, Inc.
+   类型：网络通信库
+   用途：发起 WSS 请求
+   收集信息：不主动收集个人信息
+
+3. AndroidX Security Crypto（含 Tink）
+   提供方：Google
+   类型：加密存储库
+   用途：以 Android Keystore 加密保存 API Key 等设置
+   收集信息：不收集个人信息，纯本地加密
+
+4. AndroidX CameraX
+   提供方：Google
+   类型：相机框架
+   用途：画面辅助取景与推帧
+   收集信息：仅在你开启画面辅助并授权后采集图像，见个人信息收集清单
+
+5. AndroidX（AppCompat / RecyclerView / ConstraintLayout / Lifecycle）与 Material Components
+   提供方：Google
+   类型：UI 与生命周期框架
+   用途：界面渲染
+   收集信息：不收集个人信息
+
+6. kotlinx.coroutines
+   提供方：JetBrains
+   类型：异步框架
+   用途：线程调度
+   收集信息：不收集个人信息
+
+权限清单：
+- RECORD_AUDIO（麦克风）：录制语音用于实时翻译，敏感，单独同意 + 用途说明
+- CAMERA（相机）：画面辅助取景，敏感，单独同意 + 用途说明
+- POST_NOTIFICATIONS（通知）：后台翻译前台服务通知
+- FOREGROUND_SERVICE / FOREGROUND_SERVICE_MICROPHONE / FOREGROUND_SERVICE_MEDIA_PLAYBACK：保活翻译会话
+- WAKE_LOCK：息屏不断流
+- INTERNET / ACCESS_NETWORK_STATE：连接翻译服务

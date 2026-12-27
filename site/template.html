@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="LiveTranslate 实时语音翻译 Android 应用 —— 技术文档（架构、模块、流程、类图、协议、配置）">
+<title>LiveTranslate 技术文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231D6FE8'/%3E%3Ctext x='16' y='22' font-size='18' text-anchor='middle' fill='white' font-family='sans-serif'%3EL%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<aside id="sidebar">
+  <div class="brand">
+    <div class="brand-mark">L</div>
+    <div class="brand-text">
+      <strong>LiveTranslate</strong>
+      <span>技术文档</span>
+    </div>
+  </div>
+
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="搜索文档标题…" autocomplete="off" spellcheck="false">
+  </div>
+
+  <nav id="nav" aria-label="文档导航"></nav>
+
+  <div class="side-foot">
+    <a href="#" id="topLink">↑ 回到顶部</a>
+    <span>由 Markdown + Mermaid 生成</span>
+  </div>
+</aside>
+
+<div id="overlay"></div>
+
+<main id="main">
+  <header id="topbar">
+    <button id="menuBtn" type="button" aria-label="切换导航">☰</button>
+    <span id="crumb">概览</span>
+    <span class="spacer"></span>
+    <button id="printBtn" type="button" aria-label="打印 / 导出 PDF" title="打印 / 导出 PDF">🖨</button>
+    <button id="themeBtn" type="button" aria-label="切换主题" title="切换主题">☾</button>
+  </header>
+
+  <article id="content"></article>
+
+  <footer id="pagefoot">
+    <span>LiveTranslate · 实时语音翻译 Android 应用</span>
+    <span>文档源：<code>/docs/*.md</code></span>
+  </footer>
+</main>
+
+<!-- 文档正文由 site/build.ps1 内联注入到下方占位符 -->
+<!--DOCS-->
+
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/mermaid.min.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

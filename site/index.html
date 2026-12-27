@@ -1,0 +1,1785 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="LiveTranslate 实时语音翻译 Android 应用 —— 技术文档（架构、模块、流程、类图、协议、配置）">
+<title>LiveTranslate 技术文档</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231D6FE8'/%3E%3Ctext x='16' y='22' font-size='18' text-anchor='middle' fill='white' font-family='sans-serif'%3EL%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+
+<aside id="sidebar">
+  <div class="brand">
+    <div class="brand-mark">L</div>
+    <div class="brand-text">
+      <strong>LiveTranslate</strong>
+      <span>技术文档</span>
+    </div>
+  </div>
+
+  <div class="search-wrap">
+    <input id="search" type="search" placeholder="搜索文档标题…" autocomplete="off" spellcheck="false">
+  </div>
+
+  <nav id="nav" aria-label="文档导航"></nav>
+
+  <div class="side-foot">
+    <a href="#" id="topLink">↑ 回到顶部</a>
+    <span>由 Markdown + Mermaid 生成</span>
+  </div>
+</aside>
+
+<div id="overlay"></div>
+
+<main id="main">
+  <header id="topbar">
+    <button id="menuBtn" type="button" aria-label="切换导航">☰</button>
+    <span id="crumb">概览</span>
+    <span class="spacer"></span>
+    <button id="printBtn" type="button" aria-label="打印 / 导出 PDF" title="打印 / 导出 PDF">🖨</button>
+    <button id="themeBtn" type="button" aria-label="切换主题" title="切换主题">☾</button>
+  </header>
+
+  <article id="content"></article>
+
+  <footer id="pagefoot">
+    <span>LiveTranslate · 实时语音翻译 Android 应用</span>
+    <span>文档源：<code>/docs/*.md</code></span>
+  </footer>
+</main>
+
+<!-- 文档正文由 site/build.ps1 内联注入到下方占位符 -->
+<script type="text/markdown" data-id="readme" data-file="README.md" data-title="概览">
+# LiveTranslate 技术文档
+
+> 实时语音翻译 Android 应用 —— 基于阿里云百炼（DashScope）**Qwen-LiveTranslate-Realtime** 模型。
+
+本目录是 LiveTranslate 项目的技术文档集，涵盖系统架构、模块职责、核心流程、类与数据模型、通信协议以及资源与配置。
+
+---
+
+## 文档索引
+
+| 编号 | 文档 | 内容 |
+| --- | --- | --- |
+| — | [README.md](README.md) | 文档索引与项目速览（本文件） |
+| 01 | [01-架构总览.md](01-架构总览.md) | 分层架构、组件框图、关键技术选型 |
+| 02 | [02-模块说明.md](02-模块说明.md) | 各源文件/模块的职责与关键实现 |
+| 03 | [03-核心流程与时序.md](03-核心流程与时序.md) | 启动/停止/重连/换方向/画面辅助推帧/音频焦点 流程图与时序图 |
+| 04 | [04-类图与数据模型.md](04-类图与数据模型.md) | 类图、状态机、ER 图、数据字典 |
+| 05 | [05-通信协议规范.md](05-通信协议规范.md) | WebSocket 协议、事件清单、音频/图片上行、消息样例 |
+| 06 | [06-资源与配置.md](06-资源与配置.md) | 权限、Manifest、资源、加密存储、构建与配置项 |
+
+---
+
+## 项目速览
+
+| 项 | 值 |
+| --- | --- |
+| 项目名 | LiveTranslate（实时翻译） |
+| 类型 | Android 单模块应用（`:app`） |
+| 包名 / applicationId | `com.sxm.livetranslate` |
+| 语言 | Kotlin |
+| compileSdk / targetSdk / minSdk | 36 / 36 / 26 |
+| JVM 目标 | 17 |
+| 构建工具 | Android Gradle Plugin 8.11.1 + Kotlin 2.1.20 |
+| 关键依赖 | OkHttp 4.12（WebSocket）、Coroutines 1.10.1、CameraX 1.4.2、Security Crypto、AndroidX、Material |
+| 持久化 | 原生 SQLite（`SessionStore`）+ EncryptedSharedPreferences（`AppSettings`） |
+| 后端模型 | `qwen3.8-livetranslate-flash-realtime`（WebSocket Realtime API） |
+
+## 一句话概括
+
+应用采集麦克风的 16kHz 单声道 PCM，通过 WebSocket 持续上传到百炼 Realtime 服务；开启画面辅助时同时每秒推一帧后摄 JPEG 帮助模型消歧义。服务端流式返回**转写文本**、**译文文本**与 **24kHz 译文语音 PCM**；前端实时渲染双语字幕、播放译音，并将原声/译音保存为 WAV、把字幕增量写入 SQLite，供历史记录查看、播放与 SRT 导出。
+
+```mermaid
+graph LR
+    MIC["🎤 麦克风<br/>16k PCM"] --> APP["LiveTranslate<br/>Android 应用"]
+    CAM["📷 后摄取景<br/>1 fps JPEG（可选）"] --> APP
+    APP -->|"WebSocket<br/>input_audio_buffer.append<br/>input_image_buffer.append"| CLOUD["☁️ 百炼<br/>Qwen-LiveTranslate"]
+    CLOUD -->|"转写 / 译文文本"| APP
+    CLOUD -->|"译文语音 24k PCM"| APP
+    APP --> SUB["📝 实时双语字幕"]
+    APP --> SPK["🔊 译文语音播放"]
+    APP --> DB["💾 WAV 录音 + SQLite 历史"]
+```
+
+## 阅读建议
+
+- **快速了解全貌** → 阅读 [01-架构总览.md](01-架构总览.md)
+- **定位某段代码的作用** → 阅读 [02-模块说明.md](02-模块说明.md)
+- **理解运行时的交互过程** → 阅读 [03-核心流程与时序.md](03-核心流程与时序.md)
+- **查看数据结构与接口** → 阅读 [04-类图与数据模型.md](04-类图与数据模型.md) 与 [05-通信协议规范.md](05-通信协议规范.md)
+
+> 说明：文档中的 Mermaid 图需要在支持 Mermaid 的渲染器中查看（GitHub、GitLab、VS Code Markdown Preview Mermaid 插件、Typora、Obsidian 等）。
+</script>
+<script type="text/markdown" data-id="arch" data-file="01-架构总览.md" data-title="01 · 架构总览">
+# 01 · 架构总览
+
+[← 返回索引](README.md) | [下一篇：模块说明 →](02-模块说明.md)
+
+---
+
+## 1. 设计目标
+
+LiveTranslate 的核心是一条**双向实时音频+文本流水线**：
+
+1. 持续采集麦克风音频（16kHz 单声道 16bit PCM）；
+2. 通过长连接 WebSocket 上传到百炼 Realtime 服务；
+3. （可选）开启画面辅助时，每秒推一帧后摄 JPEG，帮助模型消除同音词/专有名词歧义；
+4. 接收并渲染流式的**转写文本**、**译文文本**与**译文语音**；
+5. 本地留存（双轨 WAV 录音 + SQLite 字幕），支持回看、播放、导出。
+
+围绕这一目标，架构必须解决六个关键问题：
+
+| 问题 | 应对策略 |
+| --- | --- |
+| 会话生命周期长于界面 | `TranslateManager` 单例 + `TranslateService` 前台服务保活 |
+| 网络可能中断 | 传输层断线自动重连（指数退避，最多 3 次），并跨重连拼接字幕与时间轴 |
+| 音频/网络/磁盘/UI 多线程并发 | 各司其职的专用线程 + 线程安全数据结构 + `synchronized` 快照 |
+| 音频被其他应用抢占 | 通过 AudioFocus 监听自动暂停/恢复收音 |
+| 会话中要换翻译方向 | `session.update` 只能发一次，换方向必须 `session.finish` 收尾后重开连接，复用同一会话记录与录音 |
+| 画面辅助不能失控烧 token | 只在「开关开 + 会话 ACTIVE + 界面在前台」推帧，1 fps、长边 ≤640、JPEG q60 |
+
+## 2. 分层架构
+
+应用采用**四层结构**：UI 层 / 服务层 / 核心能力层 / 数据层。层间通过单例 `TranslateManager` 的 `StateFlow` 与回调解耦。
+
+```mermaid
+graph TB
+    subgraph UI["① UI 层（Activity / ViewModel）"]
+        direction LR
+        MA["MainActivity<br/>主界面 / 字幕渲染"]
+        HA["HistoryActivity<br/>历史列表"]
+        SDA["SessionDetailActivity<br/>详情 / 播放 / 导出"]
+        VM["SessionViewModel<br/>桥接 Manager"]
+    end
+
+    subgraph SVC["② 服务层"]
+        direction LR
+        TS["TranslateService<br/>前台服务 / 常驻通知"]
+        TM["TranslateManager（单例）<br/>会话状态机 / 调度"]
+    end
+
+    subgraph CORE["③ 核心能力层"]
+        direction LR
+        LTC["LiveTranslateClient<br/>WebSocket 协议客户端"]
+        MIC["MicRecorder<br/>麦克风采集"]
+        PLY["PcmPlayer<br/>译文语音播放"]
+        WAV["PcmFileWriter<br/>WAV 追加写入"]
+        CAM["camera.ImageAssist<br/>取景 + 帧编码（可选）"]
+    end
+
+    subgraph DATA["④ 数据层"]
+        direction LR
+        ST["SessionStore<br/>SQLite 会话/字幕"]
+        CFG["AppSettings<br/>SharedPreferences 配置"]
+    end
+
+    CLOUD(("☁️ 百炼<br/>Qwen-LiveTranslate<br/>Realtime"))
+
+    MA -->|observe state/segments| TM
+    MA --> VM
+    MA --> CAM
+    HA --> ST
+    SDA --> ST
+    VM -->|start/stop| TM
+    VM -->|start/stop| TS
+    VM -->|"sendImage"| TM
+    TS -->|保活 / stop| TM
+
+    TM --> LTC
+    TM --> MIC
+    TM --> PLY
+    TM --> WAV
+    TM --> ST
+    TM --> CFG
+
+    MIC -->|"PCM 回调"| TM
+    CAM -->|"JPEG 帧回调"| VM
+    LTC <-->|WebSocket| CLOUD
+    LTC -->|"译文 PCM"| TM
+
+    classDef ui fill:#e3f2fd,stroke:#1976d2,color:#0d47a1;
+    classDef svc fill:#fff3e0,stroke:#f57c00,color:#e65100;
+    classDef core fill:#e8f5e9,stroke:#388e3c,color:#1b5e20;
+    classDef data fill:#f3e5f5,stroke:#8e24aa,color:#4a148c;
+    classDef cloud fill:#e1f5fe,stroke:#0288d1,color:#01579b,stroke-dasharray:5 3;
+    class MA,HA,SDA,VM ui;
+    class TS,TM svc;
+    class LTC,MIC,PLY,WAV,CAM core;
+    class ST,CFG data;
+    class CLOUD cloud;
+```
+
+## 3. 运行时组件视图
+
+下图展示**一次会话运行中**内存里活跃的对象及其数据流方向（实线为主数据流，虚线为控制/状态流）。
+
+```mermaid
+graph LR
+    subgraph DEVICE["设备（Android 进程）"]
+        direction TB
+        FGS["TranslateService<br/>(前台服务)"]
+        MGR["TranslateManager<br/>(单例, StateFlow)"]
+        REC["MicRecorder<br/>(采集线程)"]
+        CLI["LiveTranslateClient<br/>(OkHttp WebSocket)"]
+        PLAY["PcmPlayer<br/>(播放线程)"]
+        WR["PcmFileWriter ×2<br/>(磁盘写线程)"]
+        CAM["ImageAssist<br/>(CameraX 分析线程)"]
+        DB[("SessionStore<br/>live_translate.db")]
+    end
+    NET(("百炼<br/>Realtime"))
+
+    REC -->|"chunk 100ms"| MGR
+    MGR -->|"sendAudio"| CLI
+    MGR -->|"append"| WR
+    CLI -->|"onTranslationAudio"| MGR
+    MGR -->|"write"| PLAY
+    MGR -->|"译文 PCM"| WR
+    CAM -->|"JPEG 1 fps（仅前台）"| MGR
+    MGR -->|"sendImage"| CLI
+    CLI <-->|WS| NET
+    CLI -->|"onSegmentsChanged"| MGR
+    MGR -->|"insert/update"| DB
+    MGR -.->|"state / segments"| UIAPP["UI（观察者）"]
+
+    classDef cloud fill:#e1f5fe,stroke:#0288d1,color:#01579b,stroke-dasharray:5 3;
+    class NET cloud;
+```
+
+**线程模型**（并发要点）：
+
+| 线程 | 归属 | 职责 | 保护手段 |
+| --- | --- | --- | --- |
+| 主线程 | Activity / Service | UI 渲染、状态展示 | `StateFlow`（生命周期感知收集） |
+| 采集线程 | `MicRecorder` | `AudioRecord.read` → 回调 chunk | `@Volatile running` |
+| OkHttp 线程 | `LiveTranslateClient` | WebSocket 收发、事件解析 | `synchronized(lock)` + `CompletableDeferred` |
+| 播放线程 | `PcmPlayer` | `AudioTrack.write` 消费队列 | `LinkedBlockingQueue` + EOS 哨兵 |
+| 磁盘线程 | `PcmFileWriter`（单线程池） | 串行写入两路 WAV | 单线程 executor 串行化 |
+| 相机分析线程 | `camera.ImageAssist`（单线程池） | 取帧、旋转、缩放、JPEG 编码 | `@Volatile running` + 1s 节流 |
+| 协程调度 | `TranslateManager.scope`（Dispatchers.Default） | 会话编排、重连、落库 | `AtomicBoolean` CAS 守卫 |
+
+## 4. 关键技术决策
+
+| 决策 | 说明 |
+| --- | --- |
+| **单例 Manager + 前台 Service** | 会话资源归 Manager 持有，Service 只负责保活与通知；Activity 销毁不影响会话，解决「Activity 先死、Service 后死」的竞态。 |
+| **固定音色 Tina** | 实测不填 `voice` 时服务端默认 `Chelsie` 被 400 拒绝；`voice=default` 仅复刻模式存在且不产出结果，故固定使用 Tina。 |
+| **重连复用同一 session 记录与录音文件** | 新 WebSocket 会话是独立上下文，用 `frozenSegments` 冻结旧字幕并与后续字幕拼接，去重按（源文本, 译文）对。 |
+| **麦克风回调动态读取 `client` 字段** | 重连替换客户端后无需重建采集线程；字段加 `@Volatile`，保证采集线程立刻看到新连接。 |
+| **`sendAudio` 只在 `ACTIVE` 发送** | 断线或换方向的冲刷窗口里麦克风仍在回调。早先只挡 `CLOSED`，旧连接收帧后的迟到回调会与重连并发，把整段会话拆掉（模拟器实测一次换方向即复现）。 |
+| **换方向 = 收尾重开** | 灌过音频后服务端再用 `session.update` 会以 1007 断连，所以双语对话换方向走 `session.finish` → 冻结字幕 → 重开连接；同一个 `sessions` 记录、同一对 WAV、时间轴靠已写字节数接续。 |
+| **画面辅助显式声明、前台才推帧** | `session.update` 必须显式写 `input_modalities=["audio","video"]` 服务端才处理图片；会话中改不了，所以开关对下次建连生效。相机绑定 Activity 前台生命周期，切后台即停帧。 |
+| **增量落库** | 用 `IdentityHashMap`（Segment→rowId）与 `committedTexts`（rowId→文本对）只写变化行，避免全量重写。 |
+| **纯原生持久化 + 加密配置** | 无 Room 等框架，`SQLiteOpenHelper`；配置用 EncryptedSharedPreferences（AES256-GCM 主密钥），旧明文设置首次启动自动迁移并清空。 |
+| **公共域名回退** | `workspaceId` 为空时走 `dashscope(-intl).aliyuncs.com`，降低上手门槛（只需 API Key）。 |
+
+## 5. 依赖关系
+
+```mermaid
+graph TD
+    MA["MainActivity"] --> VM["SessionViewModel"]
+    MA --> AS["AppSettings"]
+    MA --> CAM["camera.ImageAssist"]
+    MA --> R["R（资源）"]
+    VM --> TM["TranslateManager"]
+    VM --> TS["TranslateService"]
+    TS --> TM
+    TM --> LTC["LiveTranslateClient"]
+    TM --> MIC["MicRecorder"]
+    TM --> PLY["PcmPlayer"]
+    TM --> WAV["PcmFileWriter"]
+    TM --> ST["SessionStore"]
+    TM --> AS
+    LTC --> OK["OkHttp / org.json"]
+    CAM --> CX["CameraX core / camera2 / lifecycle / view"]
+    AS --> SC["Security Crypto（EncryptedSharedPreferences）"]
+    HA["HistoryActivity"] --> ST
+    SDA["SessionDetailActivity"] --> ST
+    SDA --> FP["FileProvider（分享）"]
+
+    classDef lib fill:#eceff1,stroke:#607d8b,color:#263238;
+    class OK,CX,SC lib;
+```
+
+> **依赖倒置要点**：`LiveTranslateClient` 不依赖 Android UI，通过 5 个回调（`onSegmentsChanged` / `onTranslationAudio` / `onError` / `onClosed` / `onTransportFailure`）与上层通信；`MicRecorder` / `PcmPlayer` 亦通过回调与队列解耦，便于单独替换与测试。
+
+---
+
+[← 返回索引](README.md) | [下一篇：模块说明 →](02-模块说明.md)
+</script>
+<script type="text/markdown" data-id="modules" data-file="02-模块说明.md" data-title="02 · 模块说明">
+# 02 · 模块说明
+
+[← 上一篇：架构总览](01-架构总览.md) | [返回索引](README.md) | [下一篇：核心流程与时序 →](03-核心流程与时序.md)
+
+---
+
+本文件按源文件逐一说明职责、关键实现与注意事项。
+
+## 模块清单
+
+| 模块 / 文件 | 层 | 职责 |
+| --- | --- | --- |
+| `MainActivity.kt` | UI | 主界面：开始/停止、实时字幕、语言对互换、画面辅助取景、设置对话框 |
+| `SessionViewModel.kt` | UI | 桥接 UI 与 Manager / Service（含 `sendImage`） |
+| `AppSettings.kt` | 数据 | 配置读写（API Key、Workspace、地域、语言、热词、对话模式、画面辅助），加密存储 |
+| `MicRecorder.kt` | 核心 | 16kHz 单声道 PCM 采集 |
+| `PcmPlayer.kt` | 核心 | 24kHz 译文语音播放 |
+| `camera/ImageAssist.kt` | 核心 | 后摄取景 + ImageAnalysis 1 fps JPEG 编码（画面辅助） |
+| `LiveTranslateClient.kt` | 核心 | WebSocket 协议客户端（握手 / 事件分发 / 音频与图片上行） |
+| `service/TranslateManager.kt` | 服务 | 会话单例：状态机、编排、重连、落库 |
+| `service/TranslateService.kt` | 服务 | 前台服务：保活 + 常驻通知 |
+| `data/SessionStore.kt` | 数据 | SQLite 会话/字幕持久化、SRT 导出 |
+| `data/PcmFileWriter.kt` | 数据 | 线程安全 WAV 追加写入 |
+| `history/HistoryActivity.kt` | UI | 历史会话列表 |
+| `history/SessionDetailActivity.kt` | UI | 会话详情：字幕、播放、导出、删除 |
+
+---
+
+## 1. `MainActivity`（主界面）
+
+**职责**：管理权限、菜单、开始/停止按钮与实时字幕渲染；设置对话框。
+
+**关键实现**：
+- 通过 `by viewModels()` 获取 `SessionViewModel`，在 `repeatOnLifecycle(STARTED)` 中分别收集 `state` 与 `segments` 两条 `StateFlow`。
+- `btnToggle` 依据当前状态决定调用 `viewModel.stop()` 还是 `tryStart()`。
+- `tryStart()`：先检查 `settings.isReady()`（仅要求 API Key 非空），再检查麦克风权限与（Android 13+）通知权限，缺失则申请，回调中若 `pendingStartAfterPermission` 为真则自动开始。
+- 字幕用 `LinearLayout`（`subtitleList`）动态 inflate `row_subtitle`，**非 RecyclerView**；`rows` 列表按索引复用；逐字揭示（打字机效果）按积压量自适应追赶（`chase()`），并只在用户贴底时自动滚动。
+- `renderState()` 把 `UiState` 映射为状态文案与按钮可用性；`Connecting`/`Finishing`/`Switching` 时按钮禁用；每次状态变化都会调用 `updateLangPair()` 与 `syncCamera()`。
+- 语言对文案：普通模式「自动检测 → 目标语言」；双语对话模式「对方语言 → 目标语言 · 轻点互换」，点击调用 `viewModel.switchDirection()`。
+- 画面辅助：`syncCamera()` 只在「`settings.imageAssist` 开 + 会话运行中 + 界面前台」显示 16:9 `previewCard` 并绑定相机；相机权限在会话进入 Active 或用户在设置里开启时申请一次；`onPause` 停相机并隐藏卡片。
+- 设置对话框 `dialog_settings`：API Key、Workspace ID、地域单选（北京/新加坡）、热词/术语表、目标语言、双语对话模式 + 对方语言、画面辅助开关。
+
+> ⚠️ **注意**：`applySegments()` 以列表索引对齐 `rows`，若段落顺序或数量发生回退（例如重连拼接）可能导致行错位。见「§12 已知限制」L1。
+
+## 2. `SessionViewModel`
+
+**职责**：为 Activity 提供状态与操作入口，转发到 `TranslateManager` 与 `TranslateService`。
+
+- 持有 `manager = TranslateManager.get(app)`，暴露 `state`、`segments`。
+- `start()`：先 `TranslateService.start()`（前台服务保活），再 `manager.start()`。
+- `stop()`：`manager.stop()` 后 `TranslateService.stop()`。
+- `switchDirection()` / `sendImage(jpeg)`：直接转发到 Manager（换方向、画面辅助帧）。
+- `onCleared()` 不结束会话（会话归 Service/Manager）。
+
+## 3. `AppSettings`（配置）
+
+**职责**：配置读写，存于 **EncryptedSharedPreferences**。
+
+- 加密文件 `live_translate_secure`：`MasterKey` 用 `AES256_GCM`，键名 `AES256_SIV`、值 `AES256_GCM`。
+- **旧版迁移**：首次构造时读取旧明文文件 `live_translate_settings`，把其中尚未存在于加密文件的键搬过去，成功后清空明文文件。因此 API Key 不会以明文落盘。
+- **兜底**：Keystore 损坏（换机恢复备份等）时删除加密文件重建一次；仍失败则退回旧明文存储，保证 App 可用。
+
+| 配置项 | Key | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `apiKey` | `api_key` | `""` | 百炼 API Key，**必填** |
+| `workspaceId` | `workspace_id` | `""` | 业务空间 ID，**选填**（空则走公共域名） |
+| `useSingapore` | `region_singapore` | `false` | 地域开关（false=北京，true=新加坡） |
+| `targetLanguage` | `target_lang` | `"en"` | 目标语言代码 |
+| `hotwords` | `hotwords` | `""` | 热词/术语表原文，每行 `原文=译文`，`#` 注释 |
+| `dialogMode` | `dialog_mode` | `false` | 双语对话模式 |
+| `partnerLanguage` | `partner_lang` | `"zh"` | 对话模式「对方」语言 |
+| `imageAssist` | `image_assist` | `false` | 画面辅助（图像输入），建连时读取 |
+
+- `isReady()`：`apiKey.isNotBlank()`。
+- `languageDisplayName()` / `displayNameOf(code)`：语言代码 → 显示名。
+- `dialogPartner()`：返回与目标语言不同的对方语言；两者相同时兜底取列表里第一个不同的语言。
+- `swapLanguages()`：交换目标语言与对方语言（换方向）。
+- `phrases()`：把热词文本解析成 `Map<原文, 译文>`（去注释、去空行、上限 1000 条），随 `session.update` 下发。
+- 内置 15 种语言：en, zh, ja, ko, fr, de, es, ru, pt, ar, it, th, vi, id, hi。
+
+## 4. `MicRecorder`（采集）
+
+- `AudioRecord`，`MediaRecorder.AudioSource.VOICE_RECOGNITION`，16kHz / 单声道 / 16bit。
+- 专用线程，`THREAD_PRIORITY_URGENT_AUDIO`；缓冲 `max(getMinBufferSize, CHUNK_BYTES*4)`。
+- 每块 `CHUNK_BYTES = 3200` 字节 = 1600 采样 = **100ms**，回调 `onChunk`。
+- 初始化失败（`state != STATE_INITIALIZED`）静默退出；`stop()` 置标志并 `join(1500)`。
+- 采集失败的边界：每次回调前判断 `n > 0`，`n != buf.size` 时 `copyOf(n)`。
+
+## 5. `PcmPlayer`（播放）
+
+- `AudioTrack` `MODE_STREAM`，24kHz / 单声道 / 16bit，缓冲 `max(minBuf*2, 48000)`。
+- `LinkedBlockingQueue<ByteArray>` 生产者-消费者；空数组 `EOS` 作结束哨兵。
+- 写入端任意线程可调 `write()`；`stop()` 清空队列 + 投 EOS + `join(2000)`。
+- 音频属性：`USAGE_MEDIA` / `CONTENT_TYPE_SPEECH`。
+
+## 6. `LiveTranslateClient`（协议客户端）
+
+**职责**：封装 WebSocket 连接、握手、音频上行与事件分发。
+
+**对外接口**：
+```kotlin
+class LiveTranslateClient(
+    onSegmentsChanged: () -> Unit,        // 字幕有更新
+    onTranslationAudio: (ByteArray) -> Unit, // 译文 PCM
+    onError: (String) -> Unit,            // 服务端/解析错误
+    onClosed: () -> Unit,                 // 连接关闭
+    onTransportFailure: (String) -> Unit = {}, // 传输层失败（触发重连）
+    translatedBytesAlreadyWritten: Long = 0,   // 重连：译音 WAV 已写字节
+    sourceBytesAlreadyWritten: Long = 0,       // 重连：原声 WAV 已写字节（时间轴接续）
+    imageInput: Boolean = false,               // 是否声明音频+图像输入（建连时定死）
+)
+suspend fun connect(apiKey, workspaceId, useSingapore, targetLanguage, phrases)
+fun sendAudio(pcm16k: ByteArray)            // 仅 ACTIVE 时发送
+fun sendImage(jpeg: ByteArray)              // 仅 ACTIVE 时发送
+suspend fun finish()
+fun close()
+fun snapshot(): List<Segment>                // 线程安全快照
+val state: State                              // IDLE/CONNECTING/ACTIVE/FINISHING/CLOSED
+```
+
+**握手**：等 `session.created` → 发 `session.update` → 等 `session.updated`（各 20s 超时）→ `ACTIVE`。
+**事件分发**：`handleEvent()` 按 `type` 分派（详见 [05-通信协议规范.md](05-通信协议规范.md)）。
+**时间轴**：`Segment.inputStartMs/inputEndMs` 取 `speech_started/speech_stopped` 里的 `audio_start_ms/audio_end_ms`，并加 `sourceOffsetMs`（= 重连时已写字节 / 32）换算到同一条原声 WAV；`audioStartMs/audioEndMs` 由下行译音字节数按 48 字节/ms 换算。
+**线程安全**：`segments` 由 `synchronized(lock)` 保护；`segmentBySourceId` / `segmentByTranslationId` 维护映射；`failureMessage` 作为 `awaitStep` 的失败信号。
+**可测试性**：构造函数支持注入 `base64Encode` / `base64Decode` / `elapsedRealtime` / `urlBuilder`，单测 `LiveTranslateClientTest` 用 MockWebServer 在纯 JVM 运行，不触碰 Android 框架；握手期间收到 `error` 事件会立即唤醒等待并失败，不再等 20s 超时。
+
+## 7. `TranslateManager`（会话单例）★
+
+**职责**：会话核心。持有 WebSocket 客户端、麦克风、播放器、录音文件与数据库连接；生命周期独立于 Activity。
+
+**公开面**：
+- `state: StateFlow<UiState>`、`segments: StateFlow<List<SegmentUi>>`、`isRunning`、`currentSessionId`。
+- `start()` / `stop()` / `forceClose()` / `switchDirection()` / `sendImage(jpeg)` / `shutdown()`。
+- `onSegmentCommitted: ((Long) -> Unit)?`：单句落库回调（供通知栏文案等外部监听）。
+
+**关键机制**：
+- **重连**：`handleTransportFailure()` 指数退避，最多 `MAX_RECONNECT = 3`；`AtomicBoolean reconnecting` CAS 守卫防并发；退避等待结束后再确认 `currentSessionId` 仍非空，避免与拆会话的回调抢跑。
+- **冻结字幕**：`freezeSegments()` 在重连/换方向前保存旧结果，发布时 `frozenSegments + live` 拼接。
+- **时间轴接续**：`micBytesWritten` / `translatedBytesWritten` 记录已写字节，重连时传给新客户端换算输入轨偏移与译音偏移。
+- **双语对话换方向**：`switchDirection()` 先 `settings.swapLanguages()` 并把新方向写回该会话的 `target_lang`，再 `client.finish()` 冲刷、`freezeSegments()`、重开连接；状态先用 `UiState.Switching` 占位，冲刷期间用户停止或会话已被拆掉则直接放弃重开。
+- **画面辅助**：`sendImage()` 透传给当前 client；client 只在 ACTIVE 时真正发送。
+- **增量落库**：`persistAndPublish()` 用 `IdentityHashMap` + `committedTexts` 判断变化。
+- **音频焦点**：丢失 → `MicPaused`；恢复 → 回 `Active`。
+- **前后台保活**：`acquireWakeLock()`（`PARTIAL_WAKE_LOCK`）+ AudioFocus。
+
+## 8. `TranslateService`（前台服务）
+
+- `foregroundServiceType="microphone|mediaPlayback"`。
+- `onCreate`：取 Manager 单例，建通知渠道 `translate_session`，`startForeground`。
+- 常驻通知：标题为应用名，内容「正在实时翻译」，带「停止翻译」动作（`ACTION_STOP`）。
+- `onDestroy`：若 `manager.isRunning` 则 `manager.stop()`（保证「Activity 先死、Service 后死」期间仍能收尾）。
+
+## 9. `SessionStore`（持久化）
+
+- `SQLiteOpenHelper`，DB `live_translate.db`，版本 **2**（v1 老库用 `ALTER TABLE` 补 `end_ms`、`audio_start_ms`、`audio_end_ms` 三列，不丢历史数据）。
+- 表：`sessions`、`segments`（详见 [04-类图与数据模型.md](04-类图与数据模型.md)）。
+- 方法：`insertSession`、`finishSession`、`updateSessionTargetLang`、`insertSegment`、`updateSegmentText`、`updateSegmentTiming`、`listSessions`、`getSession`、`listSegments`、`deleteSession`、`exportSrt`。
+- `updateSessionTargetLang`：双语对话换方向时把该会话的 `target_lang` 改成最后一次方向（语句表没有逐句语言字段）。
+- `deleteSession` 会同步删除录音文件；`exportSrt` 用 `start_ms/end_ms` 生成真实时长字幕；老会话缺 `end_ms` 时退回按文本长度估算。
+
+## 10. `PcmFileWriter`（WAV 写入）
+
+- 流式写 WAV：`init` 先写 44 字节头，`close` 时用 `RandomAccessFile` 回填 RIFF/data 长度。
+- 单线程 daemon executor 串行化磁盘写入，避免阻塞音频/网络线程；`RejectedExecutionException` 静默忽略。
+- `flushNow()`：`submit{flush}.get(3s)`，用于进程可能退出的兜底。
+
+## 11. `history/*`（历史界面）
+
+- `HistoryActivity`：RecyclerView 列出会话（时间、语言对、句数、时长），`onResume` 刷新；空态提示。
+- `SessionDetailActivity`：展示字幕；`MediaPlayer` 播放原声/译音（`playingTrack` 区分两个按钮的播放态，播放中按钮变为「停止播放」）；导出 SRT 并通过 `FileProvider` 分享；确认删除。播放时字幕按 `start_ms` 高亮，点任意字幕从该句位置起播。
+
+## 12. 已知限制与改进建议
+
+| 编号 | 现象 | 位置 | 建议 |
+| --- | --- | --- | --- |
+| L1 | 字幕行按索引复用，列表回退时可能错位 | `MainActivity.applySegments` | 改为 RecyclerView + `DiffUtil`，或按 segment 稳定 ID 绑定 |
+| L2 | 重连/换方向去重仅按文本对比较，理论上极端情况可能误判 | `TranslateManager.freezeSegments` | 引入 segment 稳定标识 |
+| L3 | 换方向冲刷窗口里的音频只落 WAV、不上报，字幕有短暂空档 | `TranslateManager.switchDirection` | 可做更细的缓冲补发，但要避免旧连接收帧的竞态 |
+| L4 | 单测目前只覆盖协议层（`LiveTranslateClientTest`，10 项）；重连状态机、SRT 导出等仍无单测 | `app/src/test/...` / `TranslateManager` | 已把 Base64 / `SystemClock` 注入化并接入 MockWebServer；可按同法补齐重连与导出测试 |
+| L5 | `settings.isReady()` 仅校验 API Key | `AppSettings` | 如需强校验可扩展校验 workspace/网络 |
+| L6 | 画面辅助开关对下次建连生效，会话中不可切换 | `AppSettings.imageAssist` | 如需即时切换，可复用换方向的「收尾重开」流程 |
+| L7 | 图片输入成本约 150 token/秒（640×480、1 fps） | `camera.ImageAssist` | 可加「只在说话时推帧」的动态节流 |
+
+---
+
+[← 上一篇：架构总览](01-架构总览.md) | [返回索引](README.md) | [下一篇：核心流程与时序 →](03-核心流程与时序.md)
+</script>
+<script type="text/markdown" data-id="flow" data-file="03-核心流程与时序.md" data-title="03 · 核心流程与时序">
+# 03 · 核心流程与时序
+
+[← 上一篇：模块说明](02-模块说明.md) | [返回索引](README.md) | [下一篇：类图与数据模型 →](04-类图与数据模型.md)
+
+---
+
+本文件用流程图与时序图描述应用的运行时行为。
+
+## 目录
+
+1. [启动翻译（含权限与握手）](#1-启动翻译含权限与握手)
+2. [音频往返主循环](#2-音频往返主循环)
+3. [字幕数据流：从服务端事件到 UI](#3-字幕数据流从服务端事件到-ui)
+4. [停止翻译与收尾](#4-停止翻译与收尾)
+5. [断线重连](#5-断线重连)
+6. [音频焦点抢占与恢复](#6-音频焦点抢占与恢复)
+7. [历史查看 / 播放 / 导出](#7-历史查看--播放--导出)
+8. [双语对话换方向](#8-双语对话换方向)
+9. [画面辅助：取景帧上行](#9-画面辅助取景帧上行)
+
+---
+
+## 1. 启动翻译（含权限与握手）
+
+### 1.1 决策流程
+
+```mermaid
+flowchart TD
+    A([点击“开始翻译”]) --> B{settings.isReady?<br/>API Key 非空}
+    B -- 否 --> B1[弹出设置对话框] --> B2[Snackbar: 设置不完整] --> Z([结束])
+    B -- 是 --> C{缺麦克风权限或<br/>通知权限?}
+    C -- 是 --> D[记录 pendingStartAfterPermission=true<br/>申请权限]
+    D --> E{授权回调:<br/>麦克风已授予?}
+    E -- 否 --> E1[提示需要麦克风权限] --> Z
+    E -- 是 --> F[pendingStartAfterPermission=false<br/>viewModel.start]
+    C -- 否 --> F
+    F --> G[TranslateService.start 前台服务]
+    G --> H[manager.start]
+    H --> I([进入 Connecting])
+
+    classDef ok fill:#e8f5e9,stroke:#388e3c,color:#1b5e20;
+    classDef warn fill:#fff3e0,stroke:#f57c00,color:#e65100;
+    classDef err fill:#ffebee,stroke:#c62828,color:#b71c1c;
+    class B1,B2,E1,Z err;
+    class D,E warn;
+    class F,G,H ok;
+```
+
+> 注：`MainActivity.tryStart` 先做权限检查，通过后调用 `viewModel.start()`；后者先启动前台服务再调用 `manager.start()`。`TranslateManager.start()` 内部再次校验 `settings.isReady()`。
+
+### 1.2 启动时序
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant MA as MainActivity
+    participant VM as SessionViewModel
+    participant TS as TranslateService
+    participant TM as TranslateManager
+    participant R as MicRecorder
+    participant P as PcmPlayer
+    participant W as PcmFileWriter×2
+    participant C as LiveTranslateClient
+    participant S as SessionStore
+    participant Cloud as 百炼 Realtime
+
+    U->>MA: 点击「开始翻译」
+    MA->>MA: 校验配置 + 权限
+    MA->>VM: start()
+    VM->>TS: startForegroundService
+    VM->>TM: start()
+    TM->>TM: state = Connecting
+    Note over TM: 启动协程 startInternal()
+
+    TM->>TM: acquireWakeLock / requestAudioFocus
+    TM->>S: insertSession(startTime, lang, micPath, transPath)
+    S-->>TM: sessionId
+    TM->>W: create(mic.wav) / create(translated.wav)
+    TM->>P: PcmPlayer().start()
+    TM->>R: MicRecorder{ chunk -> micWriter.append + client.sendAudio }
+    Note over TM,R: 采集线程已创建但尚未 mic.start()
+
+    TM->>C: LiveTranslateClient(on..., imageInput = settings.imageAssist)
+    TM->>C: connect(apiKey, workspaceId, region, targetLang, phrases)
+    C->>Cloud: WebSocket 握手 (wss://.../realtime?model=...)
+    Cloud-->>C: session.created
+    C->>Cloud: session.update（含热词；imageAssist 时带 input_modalities=["audio","video"]）
+    Cloud-->>C: session.updated
+    C-->>TM: state = ACTIVE
+    TM->>R: mic.start()
+    TM->>TM: state = Active(sessionId, langName)
+    TM-->>MA: StateFlow 推送（渲染「正在翻译」）
+    Note over MA: 若 imageAssist 开且未授权，此时申请相机权限<br/>授权后显示取景卡片并开始 1 fps 推帧
+```
+
+## 2. 音频往返主循环
+
+下行（麦克风 → 服务端）与上行（服务端 → 播放/文件）并行。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as MicRecorder
+    participant TM as TranslateManager
+    participant W as PcmFileWriter(mic)
+    participant C as LiveTranslateClient
+    participant Cloud as 百炼 Realtime
+    participant PW as PcmFileWriter(trans)
+    participant P as PcmPlayer
+
+    loop 每 100ms（3200 字节）
+        R->>TM: onChunk(pcm16k)
+        TM->>W: append(pcm16k)
+        TM->>C: sendAudio(pcm16k)
+        Note over C: 仅 state==ACTIVE 才真正发送<br/>（断线/收尾窗口静默丢弃）
+        C->>Cloud: input_audio_buffer.append (base64)
+    end
+
+    Cloud-->>C: response.audio.delta (base64 译文 PCM 24k)
+    C-->>TM: onTranslationAudio(pcm24k)
+    TM->>PW: append(pcm24k)
+    TM->>P: write(pcm24k)
+    P->>P: AudioTrack.write (播放译音)
+```
+
+## 3. 字幕数据流：从服务端事件到 UI
+
+服务端事件驱动 `Segment` 结构与 `StateFlow` 更新，并增量落库。
+
+```mermaid
+flowchart LR
+    subgraph WS["服务端事件"]
+        E1["speech_started"]
+        E2["input_audio_transcription.delta/completed"]
+        E3["conversation.item.created (assistant)"]
+        E4["response.text.delta /<br/>response.audio_transcript.delta"]
+    end
+
+    E1 --> S1["按 item_id 建 Segment<br/>写 speaker_id"]
+    E2 --> S2["按 item_id 写/覆盖 sourceText"]
+    E3 --> S3["用 previous_item_id 关联<br/>translationId → 源 Segment"]
+    E4 --> S4["按 item_id 追加 translationText"]
+
+    S1 --> N["notifyChanged()"]
+    S2 --> N
+    S3 --> N
+    S4 --> N
+    N --> PP["TranslateManager.persistAndPublish()"]
+    PP --> DB[("SessionStore<br/>insert/updateSegmentText")]
+    PP --> FLOW["_segments.value =<br/>frozenSegments + live"]
+    FLOW --> UI["MainActivity 渲染字幕行"]
+```
+
+**增量落库判断**（`persistAndPublish`）：
+
+```mermaid
+flowchart TD
+    A([persistAndPublish]) --> B[取 client.snapshot 得到 live 列表]
+    B --> C{遍历每个 seg}
+    C --> D{segmentRowIds 中已有 rowId?}
+    D -- 否 --> E[insertSegment 建行 = 新 rowId]
+    E --> F[updateSegmentText<br/>记录 committedTexts]
+    F --> G["onSegmentCommitted(rowId)"]
+    D -- 是 --> H{文本与 committedTexts 不同?}
+    H -- 是 --> I[updateSegmentText + 更新缓存]
+    I --> G
+    H -- 否 --> J[跳过]
+    G --> K[下一条]
+    J --> K
+    K --> C
+    C --> L[published = frozenSegments + live]
+    L --> M([发布到 _segments / UI])
+```
+
+## 4. 停止翻译与收尾
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant MA as MainActivity
+    participant VM as SessionViewModel
+    participant TM as TranslateManager
+    participant R as MicRecorder
+    participant C as LiveTranslateClient
+    participant Cloud as 百炼 Realtime
+    participant TS as TranslateService
+
+    U->>MA: 点击「停止翻译」
+    MA->>VM: stop()
+    VM->>TM: stop()
+    alt 连接处于 ACTIVE
+        TM->>TM: state = Finishing
+        TM->>R: mic.stop()
+        TM->>C: finish()
+        C->>Cloud: session.finish
+        Cloud-->>C: (剩余字幕/音频…)
+        Cloud-->>C: session.finished
+        C->>C: close()
+        TM->>TM: endSession()
+    else 未连接 / 异常
+        TM->>TM: forceClose() → endSession()
+    end
+    TM-->>MA: state = Closed(sessionId)
+    VM->>TS: stopService
+```
+
+**`endSession()` 收尾清单**：停 mic（置 null）→ 停 player（置 null）→ `store.finishSession` → 关闭两路 WAV → 清空映射/缓存/冻结段 → `abandonAudioFocus` → `releaseWakeLock` → `currentSessionId = null` → 若非 Error 则 `state = Closed`。
+
+## 5. 断线重连
+
+传输层失败（`onTransportFailure`）与服务端错误（`onError`）走**不同路径**：前者重连，后者直接报错结束。
+
+```mermaid
+flowchart TD
+    A([传输层失败 onTransportFailure]) --> B{fatalOnFailure?<br/>或 Finishing?<br/>或 sessionId 为空?}
+    B -- 是 --> ERR[handleError 报错结束]
+    B -- 否 --> C{CAS reconnecting false→true 成功?}
+    C -- 否 --> Z([已有重连在进行, 忽略])
+    C -- 是 --> D{reconnectAttempts >= 3?}
+    D -- 是 --> E[handleError: 已重试 3 次] --> ERR
+    D -- 否 --> F[freezeSegments 冻结旧字幕]
+    F --> G[client.close / client=null / mic.stop]
+    G --> H[attempt++ → state = Reconnecting]
+    H --> I["delay(1000 << (attempt-1))"]
+    I --> J{reconnecting 仍为 true?<br/>用户未手动停止}
+    J -- 否 --> Z
+    J -- 是 --> K["openClient(fatalOnFailure=false)"]
+    K --> L{connect 成功?}
+    L -- 是 --> M[attempt=0, reconnecting=false<br/>mic.start, state=Active]
+    L -- 否 --> N[reconnecting=false<br/>handleTransportFailure 递归下一轮]
+```
+
+**退避时间表**（`BASE_RECONNECT_DELAY_MS = 1000`，`delay = 1000 << (attempt-1)`）：
+
+| 第几次 | attempt | 延迟 |
+| --- | --- | --- |
+| 1 | 1 | 1s |
+| 2 | 2 | 2s |
+| 3 | 3 | 4s |
+
+> 退避等待结束后，`openClient` 之前还会再确认 `currentSessionId` 仍非空：等待期间用户停止或旧连接的错误回调已经拆掉会话时，不再新开连接。
+
+**时间轴接续**：新客户端建连时带上 `sourceBytesAlreadyWritten = micBytesWritten` 与 `translatedBytesAlreadyWritten`，把服务端输入轨偏移与译音轨偏移换算到同一条 WAV 上；麦克风线程在整个重连期间持续采集，帧照写 WAV，只是不会被旧连接上报。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as LiveTranslateClient 旧
+    participant TM as TranslateManager
+    participant New as LiveTranslateClient 新
+    participant Cloud as 百炼 Realtime
+
+    C-->>TM: onTransportFailure("连接失败: ...")
+    TM->>TM: freezeSegments()（保存旧字幕）
+    TM->>C: close()
+    TM->>TM: mic.stop()，state = Reconnecting(n)
+    TM->>TM: delay(退避)
+    TM->>New: 新建并 connect(...)
+    New->>Cloud: 新 WebSocket 会话
+    Cloud-->>New: session.created / session.updated
+    New-->>TM: ACTIVE
+    TM->>TM: mic.start()，state = Active
+    Note over TM: 后续字幕 = frozenSegments + 新会话字幕
+```
+
+## 6. 音频焦点抢占与恢复
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active
+    Active --> MicPaused: AUDIOFOCUS_LOSS / LOSS_TRANSIENT / LOSS_TRANSIENT_CAN_DUCK<br/>pauseMic()
+    MicPaused --> Active: AUDIOFOCUS_GAIN<br/>resumeMic()（需 client.state==ACTIVE）
+    MicPaused --> Active: openClient 完成后<br/>（若连接成功则恢复）
+    Active --> Closed: stop / endSession
+    note right of MicPaused
+        pauseMic 仅停麦克风，
+        WebSocket 会话保持；
+        resumeMic 前校验 client 仍 ACTIVE
+    end note
+```
+
+> `resumeMic()` 前置条件：`state == MicPaused`、`currentSessionId != null`、`client.state == ACTIVE`，否则不恢复（可能因重连尚未就绪）。
+
+## 7. 历史查看 / 播放 / 导出
+
+```mermaid
+flowchart TD
+    A([进入历史]) --> B[listSessions<br/>按 start_time 倒序]
+    B --> C{有记录?}
+    C -- 否 --> C1[显示空态提示]
+    C -- 是 --> D[渲染会话卡片:<br/>时间 / 语言对 / 句数 / 时长]
+    D --> E[点击进入详情]
+
+    E --> F[listSegments 渲染字幕]
+    E --> G{录音文件存在?}
+    G -- 原声存在 --> G1[显示「播放原声」]
+    G -- 译音存在 --> G2[显示「播放译音」]
+    G1 --> H[MediaPlayer 播放 / 释放]
+    G2 --> H
+    E --> I[「导出字幕」→ exportSrt → 写 .srt]
+    I --> J[FileProvider 分享 createChooser]
+    E --> K[「删除」→ 确认 → deleteSession<br/>（同时删录音文件）]
+```
+
+## 8. 双语对话换方向
+
+服务端在灌过音频后不接受第二次 `session.update`（1007 断连），所以换方向只能**收尾 + 重开连接**，但录音、会话记录保持不变。
+
+```mermaid
+flowchart TD
+    A([点击语言对 / switchDirection]) --> B{dialogMode 且<br/>不在 Switching?}
+    B -- 否 --> Z([忽略])
+    B -- 是 --> C[settings.swapLanguages<br/>store.updateSessionTargetLang 改写会话目标语]
+    C --> D{会话与连接都 ACTIVE?}
+    D -- 否 --> Z
+    D -- 是 --> E[state = Switching]
+    E --> F["client.finish() 冲刷上一句译文<br/>（此处不再上报新音频）"]
+    F --> G{currentSessionId 仍非空<br/>且状态仍是 Switching?}
+    G -- 否 --> Z2([用户已停止 / 会话已被拆掉])
+    G -- 是 --> H[freezeSegments 固化已显示字幕]
+    H --> I["openClient(fatalOnFailure=false)<br/>新方向建连"]
+    I --> J{连接成功?}
+    J -- 是 --> K[state = Active（新语言名）]
+    J -- 否 --> L[走传输层重连分支]
+```
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant MA as MainActivity
+    participant TM as TranslateManager
+    participant Old as LiveTranslateClient 旧
+    participant New as LiveTranslateClient 新
+    participant Cloud as 百炼 Realtime
+    participant S as SessionStore
+
+    U->>MA: 点语言对
+    MA->>TM: switchDirection()
+    TM->>S: updateSessionTargetLang(sid, 新语言)
+    TM->>TM: state = Switching
+    TM->>Old: finish() → session.finish
+    Cloud-->>Old: session.finished（剩余译文先冲刷完）
+    TM->>TM: freezeSegments()（旧字幕保留）
+    TM->>New: connect(..., 新语言, phrases)
+    New->>Cloud: 新 WebSocket 会话
+    Cloud-->>New: session.created / session.updated
+    New-->>TM: ACTIVE
+    TM->>TM: state = Active
+    Note over TM: 同一个 sessions 记录、同一对 WAV；<br/>冲刷窗口内的音频只写 WAV，不上报
+```
+
+> 模拟器实测（2026-11-01）：一条会话内连点三次语言对，每次都回到 Active，`sessions` 始终一条记录、`target_lang` 跟随最后一次方向，原声 WAV 单文件贯穿整段。
+
+## 9. 画面辅助：取景帧上行
+
+只有 `settings.imageAssist` 开、会话 `ACTIVE` 且界面在前台时才推帧；切后台或息屏立即停相机。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant MA as MainActivity
+    participant CAM as ImageAssist
+    participant VM as SessionViewModel
+    participant TM as TranslateManager
+    participant C as LiveTranslateClient
+    participant Cloud as 百炼 Realtime
+
+    U->>MA: 开启画面辅助并进入会话
+    MA->>MA: 检查相机权限（缺失则申请）
+    MA->>CAM: start(activity)
+    CAM->>Cam: Preview + ImageAnalysis(640×480)
+    loop 每 1s
+        CAM->>CAM: YUV→Bitmap→按旋转角转正→缩到长边≤640→JPEG q60
+        CAM->>VM: onFrame(jpeg)
+        VM->>TM: sendImage(jpeg)
+        TM->>C: sendImage(jpeg)
+        C->>Cloud: input_image_buffer.append (base64)
+    end
+    U->>MA: 切到后台 / 锁定屏幕
+    MA->>CAM: stop()（unbind + 关闭分析线程）
+    Note over C: 音频翻译不受影响
+```
+
+**约束**：
+- `session.update` 必须显式声明 `input_modalities=["audio","video"]`，否则服务端只处理音频；该字段只能随首次 `session.update` 下发，**会话中改不了**，所以设置里的开关对下次建连生效。
+- 官方建议不超过 2 张/秒；这里取 1 张/秒。640×480 一帧约 150 token，1 fps 约 150 token/秒。
+- 帧编码失败或相机不可用只影响画面辅助，会话照常。
+
+---
+
+[← 上一篇：模块说明](02-模块说明.md) | [返回索引](README.md) | [下一篇：类图与数据模型 →](04-类图与数据模型.md)
+</script>
+<script type="text/markdown" data-id="model" data-file="04-类图与数据模型.md" data-title="04 · 类图与数据模型">
+# 04 · 类图与数据模型
+
+[← 上一篇：核心流程与时序](03-核心流程与时序.md) | [返回索引](README.md) | [下一篇：通信协议规范 →](05-通信协议规范.md)
+
+---
+
+本文件描述类型结构、状态机与数据库模型。
+
+## 1. 整体类图
+
+```mermaid
+classDiagram
+    direction TB
+
+    class MainActivity {
+        -binding: ActivityMainBinding
+        -settings: AppSettings
+        -viewModel: SessionViewModel
+        -imageAssist: ImageAssist?
+        -cameraPermissionRequested: Boolean
+        -rows: ArrayList~SubtitleRow~
+        -pendingStartAfterPermission: Boolean
+        +onCreate(Bundle)
+        -tryStart()
+        -renderState(UiState)
+        -renderSegments(List~SegmentUi~)
+        -syncCamera(requestPermission: Boolean)
+        -updatePreviewCardHeight()
+        -updateLangPair()
+        -showSettings()
+    }
+
+    class SessionViewModel {
+        -manager: TranslateManager
+        +state: StateFlow~UiState~
+        +segments: StateFlow~List~SegmentUi~~
+        +start()
+        +stop()
+        +switchDirection()
+        +sendImage(jpeg)
+    }
+
+    class AppSettings {
+        +apiKey: String
+        +workspaceId: String
+        +useSingapore: Boolean
+        +targetLanguage: String
+        +hotwords: String
+        +dialogMode: Boolean
+        +partnerLanguage: String
+        +imageAssist: Boolean
+        +isReady(): Boolean
+        +languageDisplayName(): String
+        +displayNameOf(code): String
+        +dialogPartner(): String
+        +swapLanguages()
+        +phrases(): Map
+        +LANGUAGES: List~Language~
+    }
+
+    class TranslateManager {
+        -instance: TranslateManager$
+        -scope: CoroutineScope
+        -client: LiveTranslateClient
+        -mic: MicRecorder
+        -player: PcmPlayer
+        -micWriter: PcmFileWriter
+        -translatedWriter: PcmFileWriter
+        -wakeLock: PowerManager.WakeLock
+        -focusRequest: AudioFocusRequest
+        -reconnecting: AtomicBoolean
+        -frozenSegments: ArrayList~SegmentUi~
+        -segmentRowIds: IdentityHashMap
+        -committedTexts: HashMap
+        -micBytesWritten: Long
+        -translatedBytesWritten: Long
+        +store: SessionStore
+        +state: StateFlow~UiState~
+        +segments: StateFlow~List~SegmentUi~~
+        +currentSessionId: Long?
+        +isRunning: Boolean
+        +onSegmentCommitted : Callback
+        +get(Context)$ TranslateManager
+        +start()
+        +stop()
+        +forceClose()
+        +switchDirection()
+        +sendImage(jpeg)
+        +shutdown()
+        -startInternal()
+        -openClient(fatal: Boolean)
+        -handleTransportFailure(msg, fatal)
+        -handleError(msg)
+        -freezeSegments()
+        -persistAndPublish()
+        -endSession()
+        -pauseMic() / resumeMic()
+    }
+
+    class TranslateService {
+        -manager: TranslateManager
+        +start(Context)$
+        +stop(Context)$
+        +onStartCommand(Intent, Int, Int): Int
+        +onDestroy()
+        -buildNotification(text): Notification
+    }
+
+    class LiveTranslateClient {
+        +MODEL: String$
+        +DEFAULT_VOICE: String$
+        +buildUrl(ws, sg): String$
+        +state: State
+        +segments: ArrayList~Segment~
+        +connect(apiKey, ws, sg, lang, phrases)
+        +sendAudio(pcm16k)
+        +sendImage(jpeg)
+        +finish()
+        +close()
+        +snapshot(): List~Segment~
+        -buildSessionUpdate(lang, phrases): String
+        -handleEvent(JSONObject)
+        -appendSource(id, text, replace)
+        -awaitStep(deferred, msg)
+    }
+
+    class Segment {
+        +speakerId: String?
+        +sourceText: String
+        +translationText: String
+        +inputStartMs: Long
+        +inputEndMs: Long
+        +startedMono: Long
+        +endedMono: Long
+        +audioStartMs: Long
+        +audioEndMs: Long
+    }
+
+    class ImageAssist {
+        -executor: ExecutorService
+        -provider: ProcessCameraProvider
+        -running: Boolean
+        +start(owner: LifecycleOwner)
+        +stop()
+        -bind(provider, owner, work)
+        -encode(proxy): ByteArray
+        -rotate(bitmap, degrees): Bitmap
+        -fail()
+    }
+
+    class MicRecorder {
+        +SAMPLE_RATE: Int$
+        +start()
+        +stop()
+        -onChunk : Callback
+    }
+
+    class PcmPlayer {
+        +SAMPLE_RATE: Int$
+        +start()
+        +write(pcm)
+        +stop()
+        -queue: LinkedBlockingQueue~ByteArray~
+    }
+
+    class PcmFileWriter {
+        +create(File, Int)$: PcmFileWriter
+        +append(pcm)
+        +close()
+        +flushNow()
+        -patchHeader(len)
+        -buildHeader(len): ByteArray
+    }
+
+    class SessionStore {
+        +insertSession(...): Long
+        +finishSession(id, endTime, srcLang)
+        +updateSessionTargetLang(id, targetLang)
+        +insertSegment(sid, startMs, speaker): Long
+        +updateSegmentText(id, src, trans)
+        +updateSegmentTiming(id, endMs, audioStartMs, audioEndMs)
+        +listSessions(): List~SessionRow~
+        +getSession(id): SessionRow?
+        +listSegments(sid): List~SegmentRow~
+        +deleteSession(id)
+        +exportSrt(sid): String
+    }
+
+    class UiState {
+        <<sealed>>
+    }
+    class Idle
+    class Connecting
+    class Active {
+        +sessionId: Long
+        +targetLangName: String
+    }
+    class Reconnecting {
+        +attempt: Int
+    }
+    class Switching
+    class MicPaused
+    class Finishing
+    class Closed {
+        +sessionId: Long?
+    }
+    class Error {
+        +message: String
+    }
+
+    MainActivity --> SessionViewModel
+    MainActivity ..> AppSettings
+    MainActivity --> "0..1" ImageAssist
+    ImageAssist ..> SessionViewModel : onFrame → sendImage
+    SessionViewModel --> TranslateManager
+    SessionViewModel --> TranslateService
+    TranslateService --> TranslateManager
+    TranslateManager --> LiveTranslateClient
+    TranslateManager --> MicRecorder
+    TranslateManager --> PcmPlayer
+    TranslateManager --> "2" PcmFileWriter
+    TranslateManager --> SessionStore
+    TranslateManager ..> AppSettings
+    LiveTranslateClient *-- "0..*" Segment
+    LiveTranslateClient ..> MicRecorder : 回调 chunk
+    PcmFileWriter ..> LiveTranslateClient : 译文 PCM
+
+    UiState <|-- Idle
+    UiState <|-- Connecting
+    UiState <|-- Active
+    UiState <|-- Reconnecting
+    UiState <|-- Switching
+    UiState <|-- MicPaused
+    UiState <|-- Finishing
+    UiState <|-- Closed
+    UiState <|-- Error
+    TranslateManager ..> UiState : 发布
+```
+
+## 2. 会话状态机（`TranslateManager.UiState`）
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Connecting: start()
+    Connecting --> Active: 握手成功 + mic.start()
+    Connecting --> Error: 配置缺失 / 连接失败(fatal)
+    Active --> Finishing: stop()（连接 ACTIVE）
+    Active --> Switching: switchDirection()（双语对话）
+    Switching --> Active: 收尾完成 + 新连接就绪
+    Switching --> Closed: 冲刷期间用户 stop()
+    Switching --> Error: 重开连接报错且不可重连
+    Active --> Reconnecting: onTransportFailure
+    Active --> MicPaused: 音频焦点丢失
+    MicPaused --> Active: 音频焦点恢复 / 重连完成
+    MicPaused --> Reconnecting: onTransportFailure
+    Reconnecting --> Active: 重连成功
+    Reconnecting --> Error: 重试超限 / 再次失败(fatal)
+    Reconnecting --> Finishing: 用户 stop()
+    Finishing --> Closed: endSession()
+    Active --> Closed: forceClose()
+    Connecting --> Closed: forceClose()
+    Error --> [*]: 显示错误（可再次 start）
+    Closed --> [*]
+```
+
+**状态语义表**：
+
+| 状态 | 含义 | 按钮 |
+| --- | --- | --- |
+| `Idle` | 空闲 | 「开始翻译」 |
+| `Connecting` | 建立连接中 | 禁用 |
+| `Active` | 正在翻译，麦克风采集 | 「停止翻译」 |
+| `Reconnecting(attempt)` | 断线重连中 | 「停止翻译」 |
+| `Switching` | 双语对话换方向：冲刷旧连接 + 重开 | 禁用 |
+| `MicPaused` | 音频被抢占，暂停收音（会话仍在） | 「停止翻译」 |
+| `Finishing` | 等待剩余结果下发 | 禁用 |
+| `Closed(sessionId)` | 会话已结束 | 「开始翻译」 |
+| `Error(message)` | 出错（Snackbar 展示） | 「开始翻译」 |
+
+## 3. `LiveTranslateClient.State`
+
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
+    IDLE --> CONNECTING: connect()
+    CONNECTING --> ACTIVE: session.created + session.updated
+    CONNECTING --> CLOSED: 超时 / 失败
+    ACTIVE --> FINISHING: finish()
+    FINISHING --> CLOSED: session.finished 或超时
+    ACTIVE --> CLOSED: 传输失败 / close()
+    CLOSED --> [*]
+```
+
+## 4. 数据库 ER 图
+
+```mermaid
+erDiagram
+    SESSIONS ||--o{ SEGMENTS : "包含（ON DELETE CASCADE）"
+
+    SESSIONS {
+        INTEGER _id PK "自增主键"
+        INTEGER start_time "会话开始时间戳(ms)"
+        INTEGER end_time "结束时间戳(ms), 可空"
+        TEXT source_lang "源语言, 可空(自动检测)"
+        TEXT target_lang "目标语言(必填)"
+        TEXT mic_file "原声 WAV 路径, 可空"
+        TEXT translated_file "译音 WAV 路径, 可空"
+    }
+
+    SEGMENTS {
+        INTEGER _id PK "自增主键"
+        INTEGER session_id FK "所属会话"
+        INTEGER start_ms "相对会话开始的毫秒（原声轨）"
+        INTEGER end_ms "原声轨结束毫秒, 可空"
+        INTEGER audio_start_ms "译音轨起始毫秒, 可空"
+        INTEGER audio_end_ms "译音轨结束毫秒, 可空"
+        TEXT speaker_id "说话人标识, 可空"
+        TEXT source_text "转写原文, 默认 ''"
+        TEXT translation_text "译文, 默认 ''"
+    }
+```
+
+> 索引：`CREATE INDEX idx_segments_session ON segments(session_id)`。
+> 外键 `segments.session_id → sessions._id ON DELETE CASCADE`（注意：`deleteSession` 亦显式删除 segments）。
+
+## 5. 数据字典
+
+### 5.1 表 `sessions`
+
+| 列 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `_id` | INTEGER | PK AUTOINCREMENT | 会话 ID |
+| `start_time` | INTEGER | NOT NULL | 会话开始时间（Unix ms） |
+| `end_time` | INTEGER | — | 会话结束时间（Unix ms），进行中为 NULL |
+| `source_lang` | TEXT | — | 源语言，当前实现由 `finishSession(..., null)` 传入，通常为 NULL（界面显示「自动检测」） |
+| `target_lang` | TEXT | NOT NULL | 目标语言代码，如 `en`/`zh` |
+| `mic_file` | TEXT | — | 原声 WAV 绝对路径 |
+| `translated_file` | TEXT | — | 译音 WAV 绝对路径 |
+
+### 5.2 表 `segments`
+
+| 列 | 类型 | 约束 | 说明 |
+| --- | --- | --- | --- |
+| `_id` | INTEGER | PK AUTOINCREMENT | 语句 ID（即 `onSegmentCommitted` 的 rowId） |
+| `session_id` | INTEGER | NOT NULL, FK | 所属会话 |
+| `start_ms` | INTEGER | NOT NULL | 原声轨内的起始毫秒：优先 `speech_started.audio_start_ms` + 重连偏移；事件缺失时退回客户端到达时刻 |
+| `end_ms` | INTEGER | — | 原声轨内的结束毫秒：优先 `speech_stopped.audio_end_ms` + 重连偏移 |
+| `audio_start_ms` | INTEGER | — | 译音（24kHz）轨内的起始毫秒，由已写入字节数 / 48 换算 |
+| `audio_end_ms` | INTEGER | — | 译音轨内的结束毫秒 |
+| `speaker_id` | TEXT | — | 说话人标识（来自 `speech_started`） |
+| `source_text` | TEXT | NOT NULL DEFAULT `''` | 转写原文（增量累加/覆盖） |
+| `translation_text` | TEXT | NOT NULL DEFAULT `''` | 译文文本 |
+
+> DB 版本 2：v1 老库在 `onUpgrade` 里 `ALTER TABLE segments ADD COLUMN` 补 `end_ms`、`audio_start_ms`、`audio_end_ms`，历史数据保留；老会话这三列为 NULL，SRT 导出时退回按文本长度估算。
+
+### 5.3 内存数据结构
+
+| 结构 | 类型 | 用途 |
+| --- | --- | --- |
+| `LiveTranslateClient.segments` | `ArrayList<Segment>` | 当前 WebSocket 会话的语句列表（`synchronized`） |
+| `segmentBySourceId` | `HashMap<String, Segment>` | `item_id` → 源 Segment |
+| `segmentByTranslationId` | `HashMap<String, Segment>` | 译文 `item_id` → 源 Segment |
+| `TranslateManager.segmentRowIds` | `IdentityHashMap<Segment, Long>` | Segment 对象 → 数据库 rowId（按引用身份） |
+| `TranslateManager.committedTexts` | `HashMap<Long, Pair<String,String>>` | rowId → 上次落库的（源, 译）文本 |
+| `TranslateManager.committedTiming` | `HashMap<Long, Timing>` | rowId → 上次落库的时间轴（避免每个 delta 都写库） |
+| `TranslateManager.micBytesWritten` | `Long` | 本次会话写入原声 WAV 的字节数，重连时换算输入轨偏移 |
+| `TranslateManager.translatedBytesWritten` | `Long` | 本次会话写入译音 WAV 的字节数，重连时接续译音偏移 |
+| `LiveTranslateClient.sourceOffsetMs` | `Long` | 服务端输入轨偏移 → 同一条原声 WAV 的换算基准 |
+| `TranslateManager.frozenSegments` | `ArrayList<SegmentUi>` | 重连/换方向前冻结的旧字幕 |
+| `PcmPlayer.queue` | `LinkedBlockingQueue<ByteArray>` | 待播译文 PCM 队列（`ByteArray(0)` 为 EOS） |
+
+## 6. `LiveTranslateClient.Segment` 生命周期
+
+```mermaid
+flowchart LR
+    A["speech_started<br/>item_id, speaker_id, audio_start_ms"] -->|"getOrPut 建 Segment<br/>写 inputStartMs"| B["Segment 入 segments[]"]
+    A2["speech_stopped<br/>item_id, audio_end_ms"] -->|"写 inputEndMs 并 markEnded"| B
+    C["transcription.delta/completed"] -->|"按 item_id 写 sourceText"| B
+    D["conversation.item.created<br/>previous_item_id"] -->|"translationId → Segment"| B
+    E["response.text.delta /<br/>audio_transcript.delta"] -->|"按 item_id 追加 translationText"| B
+    F["response.audio.delta"] -->|"已写字节换算 audioStartMs/audioEndMs"| B
+    B --> G["snapshot() 供落库与 UI"]
+```
+
+> `audio_start_ms/audio_end_ms` 是服务端输入音频流内的偏移（官方文档未列出，实测存在）；事件缺失时退回 `startedMono/endedMono` 墙钟估算。若译文事件到达时尚未有 `conversation.item.created` 映射，则新建 `Segment` 并直接入列表（兜底），保证不丢译文。
+
+## 7. 文件与目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `getExternalFilesDir(null)/recordings/<stamp>_mic.wav` | 原声录音（16kHz） |
+| `getExternalFilesDir(null)/recordings/<stamp>_translated.wav` | 译音录音（24kHz） |
+| `.../recordings/session_<id>.srt` | 导出字幕（与录音同目录） |
+| 应用私有目录 `live_translate.db` | SQLite 数据库 |
+| `res/xml/file_paths.xml` | FileProvider 授权路径 |
+
+`<stamp>` 格式：`yyyyMMdd_HHmmss`（Locale.US）。
+
+---
+
+[← 上一篇：核心流程与时序](03-核心流程与时序.md) | [返回索引](README.md) | [下一篇：通信协议规范 →](05-通信协议规范.md)
+</script>
+<script type="text/markdown" data-id="protocol" data-file="05-通信协议规范.md" data-title="05 · 通信协议规范">
+# 05 · 通信协议规范
+
+[← 上一篇：类图与数据模型](04-类图与数据模型.md) | [返回索引](README.md) | [下一篇：资源与配置 →](06-资源与配置.md)
+
+---
+
+本文件描述与百炼 **Qwen-LiveTranslate-Realtime** 之间的 WebSocket 协议交互，依据 `LiveTranslateClient.kt` 的实际实现整理。
+
+## 1. 连接
+
+| 项 | 值 |
+| --- | --- |
+| 协议 | WebSocket（`wss`） |
+| 路径 | `/api-ws/v1/realtime?model=<MODEL>` |
+| 模型 | `qwen3.8-livetranslate-flash-realtime` |
+| 鉴权 | HTTP Header `Authorization: Bearer <API_KEY>` |
+| 读超时 | 0（不超时，长连接） |
+| Ping 间隔 | 20s |
+| 握手步骤超时 | 20s（`CONNECT_TIMEOUT_MS`） |
+| 结束等待超时 | 30s（`session.finished`） |
+
+### 1.1 主机地址（`buildUrl`）
+
+```mermaid
+flowchart TD
+    A[buildUrl workspaceId, useSingapore] --> B{workspaceId 为空?}
+    B -- 是 --> C{useSingapore?}
+    C -- 是 --> D["dashscope-intl.aliyuncs.com"]
+    C -- 否 --> E["dashscope.aliyuncs.com"]
+    B -- 否 --> F{useSingapore?}
+    F -- 是 --> G["<ws>.ap-southeast-1.maas.aliyuncs.com"]
+    F -- 否 --> H["<ws>.cn-beijing.maas.aliyuncs.com"]
+    D --> Z["wss://<host>/api-ws/v1/realtime?model=<MODEL>"]
+    E --> Z
+    G --> Z
+    H --> Z
+```
+
+- **公共域名**（`workspaceId` 为空）：`dashscope.aliyuncs.com`（北京）/ `dashscope-intl.aliyuncs.com`（新加坡）。
+- **专属域名**（`workspaceId` 非空）：`<workspaceId>.<ap-southeast-1|cn-beijing>.maas.aliyuncs.com`。
+
+## 2. 会话建立握手
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as LiveTranslateClient
+    participant S as 百炼 Realtime
+
+    Note over C,S: 连接建立（WebSocket Upgrade + Bearer）
+    S-->>C: {"type":"session.created"}
+    C->>S: {"type":"session.update","session":{...}}
+    S-->>C: {"type":"session.updated"}
+    Note over C: state = ACTIVE，开始 mic.start()
+```
+
+### 2.1 客户端 → 服务端：`session.update`
+
+由 `buildSessionUpdate(targetLanguage, phrases)` 生成，结构如下（等价 JSON；热词与图像输入按需出现）：
+
+```json
+{
+  "type": "session.update",
+  "session": {
+    "translation": {
+      "language": "en",
+      "corpus": { "phrases": { "Mercury": "默丘里" } }
+    },
+    "output_modalities": ["text", "audio"],
+    "voice": "Tina",
+    "audio": {
+      "input": {
+        "turn_detection": { "type": "speaker_detection", "threshold": 0.5 }
+      }
+    },
+    "input_audio_format": "pcm",
+    "output_audio_format": "pcm",
+    "sample_rate": 16000,
+    "input_modalities": ["audio", "video"]
+  }
+}
+```
+
+**字段说明**：
+
+| 字段 | 值 | 备注 |
+| --- | --- | --- |
+| `translation.language` | 目标语言代码 | 来自设置，如 `en`、`zh` |
+| `translation.corpus.phrases` | `{原文: 译文}` | 热词/术语表，可省略；**必须在开始灌音频前下发**，上限建议 1000 条 |
+| `output_modalities` | `["text","audio"]` | 同时要文本与语音 |
+| `voice` | `Tina`（`DEFAULT_VOICE`） | **固定值**。不填时服务端默认 `Chelsie` 被 400 拒绝；`default` 仅复刻模式且不产出结果 |
+| `turn_detection.type` | `speaker_detection` | 说话人检测，阈值 0.5 |
+| `input_audio_format` / `output_audio_format` | `pcm` | 原始 PCM |
+| `sample_rate` | 16000 | 输入采样率（输入 16k，输出音频为 24k） |
+| `input_modalities` | `["audio","video"]` | 仅画面辅助开启时出现；**省略则服务端只处理音频** |
+
+> ⚠️ `session.update` 整个会话只能发一次。灌过音频后再发第二次会被服务端以 `1007 Session update error: session already started or finished or failed.` 断开 —— 双语对话换方向因此必须走「收尾 + 重开连接」。
+
+## 3. 音频上行
+
+```json
+{ "type": "input_audio_buffer.append", "audio": "<base64(PCM16k)>" }
+```
+
+- 每 100ms 一帧（3200 字节）由 `MicRecorder` 回调，经 `Base64.NO_WRAP` 编码。
+- **只有连接处于 `ACTIVE` 才发送**。断线后麦克风线程仍在回调；双语对话换方向的冲刷窗口（`FINISHING`）同理。早先只挡 `CLOSED`，旧连接收帧的迟到回调会与重连并发把整段会话拆掉（模拟器实测一次换方向即复现），现已收紧。
+
+## 3.2 图片上行（画面辅助）
+
+```json
+{ "type": "input_image_buffer.append", "image": "<base64(JPEG)>" }
+```
+
+- 仅当 `session.update` 声明了 `input_modalities=["audio","video"]` 时发送。
+- 与音频交错发送；官方建议不超过 2 张/秒，本应用取 **1 张/秒**。
+- 帧来源：后摄 `ImageAnalysis`（`STRATEGY_KEEP_ONLY_LATEST`），按 `rotationDegrees` 转正、长边缩到 ≤640、JPEG q60（单帧通常 30–60KB）。
+- 计费：每 32×32 像素 0.5 token，640×480 一帧约 150 token → 1 fps 约 150 token/秒。
+- 与音频同一守卫：只在 `ACTIVE` 时发送，界面不在前台就不推帧。
+
+## 4. 连接结束
+
+```json
+{ "type": "session.finish" }
+```
+
+发出后**立即停止上报音频与图片**，等待 `session.finished`（最长 30s），随后发送 WebSocket Close（code 1000）。超时则不再阻塞用户。
+
+> 必须先 `session.finish` 并等 `session.finished` 再关连接，否则服务端会截断最后一段译文。
+
+## 5. 服务端 → 客户端事件清单
+
+`handleEvent()` 分派下表事件。若事件含 `code` 字段或 `type == "error"`，则记为失败并回调 `onError`。
+
+| 事件 `type` | 处理逻辑 | 影响的字段 |
+| --- | --- | --- |
+| `session.created` | 完成 `sessionCreated` | 握手 |
+| `session.updated` | 完成 `sessionUpdated` | 握手 |
+| `session.finished` | 完成 `sessionFinished` | 收尾 |
+| `input_audio_buffer.speech_started` | 按 `item_id` 建 Segment，写 `speaker_id`；带 `audio_start_ms` 时同时记 `inputStartMs` | `sourceText`（新段）、时间轴 |
+| `input_audio_buffer.speech_stopped` | 按 `item_id` 写 `audio_end_ms` → `inputEndMs`，并标记该段结束 | 时间轴 / 段落收尾 |
+| `conversation.item.input_audio_transcription.delta` | 按 `item_id` **追加** `delta` 到源文本 | `sourceText` |
+| `conversation.item.input_audio_transcription.completed` | 按 `item_id` **覆盖**为 `transcript` | `sourceText` |
+| `conversation.item.created` | 若 `item.role == assistant`，用 `previous_item_id` 把 `item.id`（译文）关联到源 Segment | 映射表 |
+| `response.text.delta` | 按 `item_id` 追加译文文本 | `translationText` |
+| `response.audio_transcript.delta` | 同上（音频转写通道） | `translationText` |
+| `response.audio.delta` | `delta` 为 base64 译文 PCM，解码后交 `onTranslationAudio` | 音频播放/存储 |
+| `response.done` | 若 `response.status != "completed"` 报错 | — |
+| `error` / 含 `code` | 记 `failureMessage`，回调 `onError` | — |
+
+### 5.1 事件 → 数据映射
+
+```mermaid
+flowchart TD
+    SS["speech_started<br/>item_id, speaker_id"] --> SEG["Segment<br/>{speakerId}"]
+    TD["transcription.delta<br/>item_id, delta"] --> SRC["sourceText += delta"]
+    TC["transcription.completed<br/>item_id, transcript"] --> SRC2["sourceText = transcript"]
+    IC["conversation.item.created<br/>item.id, previous_item_id"] --> MAP["translationId → Segment"]
+    RD["response.text.delta /<br/>audio_transcript.delta<br/>item_id, delta"] --> TR["translationText += delta"]
+    AD["response.audio.delta<br/>delta(base64)"] --> PCM["译文 PCM 24k"]
+    SEG --> OUT["Segment(sourceText, translationText, speakerId)"]
+    SRC --> OUT
+    SRC2 --> OUT
+    MAP --> OUT
+    TR --> OUT
+```
+
+### 5.2 消息样例
+
+```jsonc
+// 说话开始
+{ "type": "input_audio_buffer.speech_started", "item_id": "item_src_1", "speaker_id": "1" }
+
+// 转写增量 / 完成
+{ "type": "conversation.item.input_audio_transcription.delta", "item_id": "item_src_1", "delta": "Hello" }
+{ "type": "conversation.item.input_audio_transcription.completed", "item_id": "item_src_1", "transcript": "Hello world" }
+
+// assistant 条目创建（用于关联译文与源）
+{ "type": "conversation.item.created", "previous_item_id": "item_src_1", "item": { "id": "item_tr_1", "role": "assistant" } }
+
+// 译文文本增量
+{ "type": "response.text.delta", "item_id": "item_tr_1", "delta": "你好" }
+
+// 译文语音增量（base64 PCM 24k）
+{ "type": "response.audio.delta", "item_id": "item_tr_1", "delta": "<base64>" }
+
+// 结束
+{ "type": "session.finished" }
+
+// 错误
+{ "type": "error", "message": "..." }
+```
+
+## 6. 错误与回调分派
+
+```mermaid
+flowchart TD
+    subgraph 客户端回调
+        OS["onSegmentsChanged"]
+        OA["onTranslationAudio"]
+        OE["onError"]
+        OC["onClosed"]
+        OT["onTransportFailure"]
+    end
+    subgraph Manager 处理
+        PP["persistAndPublish()"]
+        WR["写译音 WAV + 播放"]
+        HE["handleError() → 报错结束"]
+        RE["handleTransportFailure() → 重连"]
+    end
+    OS --> PP
+    OA --> WR
+    OE --> HE
+    OT --> RE
+    OC --> X["空实现（交由状态流驱动）"]
+
+    classDef note fill:#fff3e0,stroke:#f57c00,color:#e65100;
+    class X note;
+```
+
+> 关键区分：**服务端错误**（`error`/`code`/`response.done` 异常）走 `onError` → `handleError`（结束会话）；**传输层失败**（`onFailure` 且非主动关闭）走 `onTransportFailure` → `handleTransportFailure`（重连）。
+
+## 7. 编解码约定
+
+| 方向 | 采样率 / 尺寸 | 声道 / 格式 | 位深 | 编码 |
+| --- | --- | --- | --- | --- |
+| 输入（麦克风上行） | 16 kHz | 单声道 | 16 bit | PCM → Base64(`NO_WRAP`) |
+| 输出（译文下行） | 24 kHz | 单声道 | 16 bit | Base64 → PCM |
+| 输入（画面辅助，可选） | 长边 ≤640（如 640×480） | JPEG | — | JPEG → Base64(`NO_WRAP`) |
+
+> 上行 `MicRecorder.SAMPLE_RATE = 16000`；下行 `PcmPlayer.SAMPLE_RATE = 24000`；两路分别写入独立 WAV（头部采样率对应各自值）。
+
+## 8. 实测结论（2026-11）
+
+- `translation.corpus.phrases` 被服务端接受且生效：喂入 “Mercury will ship…”，热词写 `Mercury=默丘里`，译文返回「默丘里…」，默认译法是「水星」。
+- `speech_started` / `speech_stopped` 实际带 `audio_start_ms` / `audio_end_ms`（相对输入音频流），官方文档未列出；客户端已优先使用，缺失时退回墙钟。
+- `response.audio.delta` 不带 `item_id`，译文音频仍按响应顺序关联；16 个 delta 共 238080 字节 = 4960ms @24kHz，验证 `48 字节/ms`。
+- 灌音频后再发 `session.update` 会 1007 断连；`session.finish` 之后继续上报音频会让旧连接的迟到回调与重连并发，导致整段会话被拆（已由「仅 ACTIVE 发送」修复）。
+- 带 `input_modalities=["audio","video"]` 的会话在模拟器上连续推帧 20 秒保持 Active、无错误事件，停止后正常收尾。
+
+---
+
+[← 上一篇：类图与数据模型](04-类图与数据模型.md) | [返回索引](README.md) | [下一篇：资源与配置 →](06-资源与配置.md)
+</script>
+<script type="text/markdown" data-id="config" data-file="06-资源与配置.md" data-title="06 · 资源与配置">
+# 06 · 资源与配置
+
+[← 上一篇：通信协议规范](05-通信协议规范.md) | [返回索引](README.md)
+
+---
+
+本文件汇总权限、组件声明、构建配置、运行配置与 UI 资源。
+
+## 1. 构建配置
+
+### 1.1 根工程 `build.gradle.kts`
+
+```kotlin
+plugins {
+    id("com.android.application") version "8.11.1" apply false
+    id("org.jetbrains.kotlin.android") version "2.1.20" apply false
+}
+```
+
+### 1.2 `settings.gradle.kts`
+
+- `rootProject.name = "LiveTranslate"`，`include(":app")`。
+- 仓库优先使用**阿里云镜像**（gradle-plugin / google / public），再回退 google 与 mavenCentral；`FAIL_ON_PROJECT_REPOS` 表示依赖统一在此声明。
+- Gradle 版本由 wrapper 钉死在 **8.13**，`distributionUrl` 指向腾讯镜像并带 `distributionSha256Sum`（国内直连 `services.gradle.org` 不稳定）。
+
+### 1.3 `gradle.properties`
+
+| 键 | 值 | 说明 |
+| --- | --- | --- |
+| `org.gradle.jvmargs` | `-Xmx3g -Dfile.encoding=UTF-8` | 堆内存 + UTF-8 |
+| `android.useAndroidX` | `true` | 使用 AndroidX |
+| `android.nonTransitiveRClass` | `true` | 非传递 R 类 |
+| `android.suppressUnsupportedCompileSdk` | `36` | 抑制 compileSdk 警告 |
+| `org.gradle.java.home` | `C:/Program Files/Android/Android Studio/jbr` | 指定 JDK |
+
+### 1.4 `app/build.gradle.kts`
+
+```kotlin
+android {
+    namespace = "com.sxm.livetranslate"
+    compileSdk = 36
+    defaultConfig {
+        applicationId = "com.sxm.livetranslate"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0"
+    }
+    buildTypes { release { isMinifyEnabled = false } }
+    compileOptions { source/target = VERSION_17; encoding = "UTF-8" }
+    buildFeatures { viewBinding = true }
+}
+kotlin { compilerOptions { jvmTarget.set(JVM_17) } }
+```
+
+**依赖清单**：
+
+| 依赖 | 版本 | 用途 |
+| --- | --- | --- |
+| `androidx.core:core-ktx` | 1.15.0 | Kotlin 扩展 |
+| `androidx.activity:activity-ktx` | 1.9.3 | Activity / 结果 API |
+| `androidx.appcompat:appcompat` | 1.7.0 | AppCompat |
+| `androidx.recyclerview:recyclerview` | 1.3.2 | 历史列表 |
+| `com.google.android.material:material` | 1.12.0 | Material3 组件 |
+| `androidx.constraintlayout:constraintlayout` | 2.2.0 | 布局 |
+| `androidx.lifecycle:lifecycle-runtime-ktx` | 2.8.7 | 生命周期 / repeatOnLifecycle |
+| `org.jetbrains.kotlinx:kotlinx-coroutines-android` | 1.10.1 | 协程 |
+| `androidx.security:security-crypto` | 1.1.0-alpha06 | EncryptedSharedPreferences |
+| `com.squareup.okhttp3:okhttp` | 4.12.0 | WebSocket |
+| `androidx.camera:camera-core` | 1.4.2 | CameraX 核心（画面辅助） |
+| `androidx.camera:camera-camera2` | 1.4.2 | CameraX camera2 后端 |
+| `androidx.camera:camera-lifecycle` | 1.4.2 | 相机与生命周期绑定 |
+| `androidx.camera:camera-view` | 1.4.2 | `PreviewView` 取景控件 |
+
+> 构建/运行依赖内置 `org.json`（Android 平台自带），无额外引入。
+
+## 2. `AndroidManifest.xml`
+
+### 2.1 权限
+
+| 权限 | 用途 |
+| --- | --- |
+| `INTERNET` | WebSocket 网络 |
+| `RECORD_AUDIO` | 麦克风采集 |
+| `FOREGROUND_SERVICE` | 前台服务 |
+| `FOREGROUND_SERVICE_MICROPHONE` | 前台服务类型（麦克风） |
+| `FOREGROUND_SERVICE_MEDIA_PLAYBACK` | 前台服务类型（媒体播放） |
+| `POST_NOTIFICATIONS` | Android 13+ 通知权限 |
+| `WAKE_LOCK` | 会话期间保持唤醒 |
+| `CAMERA` | 画面辅助取景（运行时申请；拒绝不影响语音翻译） |
+
+声明 `uses-feature android:name="android.hardware.camera.any" android:required="false"`，没有摄像头的设备仍可安装。
+
+### 2.2 组件
+
+```mermaid
+graph TD
+    APP["application<br/>theme=Theme.LiveTranslate"]
+    APP --> A1["activity .MainActivity<br/>exported=true<br/>MAIN/LAUNCHER"]
+    APP --> A2["activity .history.HistoryActivity<br/>exported=false"]
+    APP --> A3["activity .history.SessionDetailActivity<br/>exported=false"]
+    APP --> S1["service .service.TranslateService<br/>foregroundServiceType=microphone|mediaPlayback"]
+    APP --> P1["provider FileProvider<br/>authority=${applicationId}.fileprovider"]
+    P1 --> M1["meta-data: FILE_PROVIDER_PATHS → @xml/file_paths"]
+```
+
+| 组件 | 关键属性 |
+| --- | --- |
+| `MainActivity` | 启动入口（`MAIN` / `LAUNCHER`），`exported=true` |
+| `HistoryActivity` / `SessionDetailActivity` | 内部页面，`exported=false` |
+| `TranslateService` | `exported=false`，`foregroundServiceType="microphone|mediaPlayback"`，`tools:targetApi="34"` |
+| `FileProvider` | `authorities="${applicationId}.fileprovider"`，`grantUriPermissions=true`，路径映射 `@xml/file_paths` |
+
+### 2.3 FileProvider 路径 `res/xml/file_paths.xml`
+
+```xml
+<paths>
+    <external-files-path name="recordings" path="recordings/" />
+</paths>
+```
+
+对应实际目录 `getExternalFilesDir(null)/recordings/`，用于 SRT / 录音的分享授权。
+
+## 3. 运行期配置（`AppSettings`）
+
+在应用「设置」对话框（`dialog_settings`）中编辑，存储于 **EncryptedSharedPreferences**（文件 `live_translate_secure`，MasterKey `AES256_GCM`，键名 `AES256_SIV` / 值 `AES256_GCM`）。首次启动会把旧明文文件 `live_translate_settings` 的内容迁移过来并清空明文；Keystore 损坏时删除加密文件重建一次，仍失败则退回明文存储兜底。
+
+| 界面项 | Key | 默认 | 必填 |
+| --- | --- | --- | --- |
+| 百炼 API Key | `api_key` | `""` | ✅ |
+| 业务空间 ID（选填，留空走公共域名） | `workspace_id` | `""` | ❌ |
+| 地域（华北2北京 / 新加坡） | `region_singapore` | `false` | — |
+| 热词 / 术语表 | `hotwords` | `""` | ❌ |
+| 目标语言 | `target_lang` | `en` | — |
+| 双语对话模式 | `dialog_mode` | `false` | — |
+| 对方语言 | `partner_lang` | `zh` | — |
+| 画面辅助 | `image_assist` | `false` | ❌ |
+
+**可选目标语言**（15 种）：`en, zh, ja, ko, fr, de, es, ru, pt, ar, it, th, vi, id, hi`。
+
+> 热词格式：每行 `原文=译文`；只写原文表示按原样输出；`#` 开头为注释；解析上限 1000 条。
+> 画面辅助开关对**下次建连**生效（`session.update` 只能发一次），约 150 token/秒。
+
+## 4. UI 资源
+
+### 4.1 布局
+
+| 布局 | 用途 |
+| --- | --- |
+| `activity_main.xml` | 主界面：Toolbar、状态文本、16:9 取景卡片（`previewCard` + `PreviewView`，默认隐藏）、语言对、字幕列表、开始/停止按钮 |
+| `activity_history.xml` | 历史列表：Toolbar、RecyclerView、空态 |
+| `activity_session_detail.xml` | 详情：Toolbar、字幕列表、播放/导出/删除按钮 |
+| `dialog_settings.xml` | 设置对话框：API Key、Workspace、地域、热词、目标语言、双语对话模式 + 对方语言、画面辅助 |
+| `row_subtitle.xml` | 字幕行：说话人、原文、译文 |
+| `item_history.xml` | 历史条目：标题、副标题 |
+
+### 4.2 菜单 `res/menu/main.xml`
+
+| 项 | ID | 图标 | 动作 |
+| --- | --- | --- | --- |
+| 历史记录 | `action_history` | `ic_history` | 打开 `HistoryActivity` |
+| 设置 | `action_settings` | `ic_settings` | 打开设置对话框 |
+
+均为 `showAsAction="always"`。
+
+### 4.3 主题与颜色
+
+| 资源 | 值 |
+| --- | --- |
+| `Theme.LiveTranslate` | 父主题 `Theme.Material3.DayNight.NoActionBar` |
+| `ic_launcher_background` | `#1D6FE8` |
+
+### 4.4 图标（drawable / mipmap）
+
+`ic_share`、`ic_settings`、`ic_history`、`ic_delete`、`ic_launcher_foreground`、`mipmap-anydpi-v26/ic_launcher`。
+
+## 5. 字符串资源（`strings.xml` 摘录）
+
+| name | 值 |
+| --- | --- |
+| `app_name` | 实时翻译 |
+| `start_translate` / `stop_translate` | 开始翻译 / 停止翻译 |
+| `status_idle` / `status_connecting` / `status_active` | 未连接 / 连接中… / 正在翻译，请说话 |
+| `status_finishing` | 等待剩余翻译结果… |
+| `status_reconnecting` | 连接中断，正在重连（第 %1$d 次）… |
+| `status_mic_paused` | 音频被其他应用占用，已暂停收音 |
+| `status_closed` | 已结束 |
+| `status_switching` | 正在切换翻译方向… |
+| `subtitle_empty` | 点击下方按钮开始实时翻译 |
+| `source_lang_label` | 自动检测 |
+| `lang_pair_format` / `dialog_pair_format` | %1$s → %2$s / %1$s → %2$s · 轻点互换 |
+| `dialog_direction_switched` / `dialog_partner_same_hint` | 换方向提示 / 对方语言与目标语言相同的兜底提示 |
+| `dialog_mode_label` / `partner_lang_label` | 双语对话模式（…）/ 对方语言 |
+| `hotwords_label` / `hotwords_helper` | 热词 / 术语表（选填）/ 每行一条，原文=译文… |
+| `image_assist_label` / `image_assist_helper` | 画面辅助（对着菜单、路牌说话）/ 每秒 1 帧、约 150 token/秒、下次生效 |
+| `camera_permission_needed` / `image_assist_next_session` / `image_assist_no_camera` | 相机权限 / 开关下次生效 / 无可用后摄 |
+| `api_key_label` / `workspace_label` / `region_label` / `target_lang_label` | 设置项标签 |
+| `mic_permission_needed` / `settings_incomplete` / `notification_permission_hint` | 提示语 |
+| `speaker_format` | 说话人 %1$s |
+| `session_segment_count` / `session_duration_format` | %1$d 句 / %1$d 分钟 |
+| `play_mic` / `play_translated` / `stop_playback` / `export_srt` | 播放原声 / 播放译音 / 停止播放 / 导出字幕 |
+| `delete` / `delete_confirm` | 删除 / 删除该会话及其录音文件？ |
+| `no_mic_audio` / `no_translated_audio` / `srt_exported_to` | 音频缺失 / 导出提示 |
+
+## 6. 环境与工具链要求
+
+| 项 | 要求 |
+| --- | --- |
+| JDK | 17 以上（本机 `org.gradle.java.home` 指向 Android Studio JBR 21） |
+| Gradle | 8.13（wrapper 已固定） |
+| Android SDK | compileSdk / targetSdk 36 |
+| 最低运行版本 | Android 8.0（API 26） |
+| 推荐目标设备 | Android 13+（通知权限）；画面辅助需要后摄 |
+
+## 7. 构建与运行
+
+> 项目根目录已包含 Gradle Wrapper（`gradlew` / `gradlew.bat`）。
+
+```bash
+# Windows
+gradlew.bat :app:assembleDebug
+
+# Linux / macOS
+./gradlew :app:assembleDebug
+```
+
+> 首次构建需联网拉取依赖；仓库已配置阿里云镜像以加速国内下载。
+
+---
+
+[← 上一篇：通信协议规范](05-通信协议规范.md) | [返回索引](README.md)
+</script>
+
+
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/mermaid.min.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

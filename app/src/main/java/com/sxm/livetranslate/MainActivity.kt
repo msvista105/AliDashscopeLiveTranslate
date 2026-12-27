@@ -15,6 +15,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.sxm.livetranslate.camera.ImageAssist
+import com.sxm.livetranslate.compliance.AboutActivity
+import com.sxm.livetranslate.compliance.ConsentRepository
+import com.sxm.livetranslate.compliance.LegalActivity
 import com.sxm.livetranslate.databinding.ActivityMainBinding
 import com.sxm.livetranslate.databinding.DialogSettingsBinding
 import com.sxm.livetranslate.databinding.RowSubtitleBinding
@@ -68,6 +71,31 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val consent = ConsentRepository(this)
+        if (consent.isAgreed()) {
+            initMain()
+        } else {
+            showConsentGate(consent)
+        }
+    }
+
+    /** 同意门禁：同意前不初始化加密设置 / Keystore / 数据库 / 会话核心，不采集任何信息。 */
+    private fun showConsentGate(consent: ConsentRepository) {
+        setContentView(R.layout.activity_privacy_consent)
+        findViewById<View>(R.id.btnPolicy).setOnClickListener {
+            LegalActivity.start(this, LegalActivity.DOC_PRIVACY, getString(R.string.privacy_policy))
+        }
+        findViewById<View>(R.id.btnAgreement).setOnClickListener {
+            LegalActivity.start(this, LegalActivity.DOC_AGREEMENT, getString(R.string.user_agreement))
+        }
+        findViewById<View>(R.id.btnAgree).setOnClickListener {
+            consent.agree()
+            initMain()
+        }
+        findViewById<View>(R.id.btnDecline).setOnClickListener { finishAffinity() }
+    }
+
+    private fun initMain() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         settings = AppSettings(this)
         setContentView(binding.root)
@@ -77,6 +105,10 @@ class MainActivity : AppCompatActivity() {
             when (it.itemId) {
                 R.id.action_settings -> showSettings().let { true }
                 R.id.action_history -> openHistory().let { true }
+                R.id.action_about -> {
+                    startActivity(android.content.Intent(this, AboutActivity::class.java))
+                    true
+                }
                 else -> false
             }
         }
@@ -141,7 +173,22 @@ class MainActivity : AppCompatActivity() {
                 if (needMic) add(Manifest.permission.RECORD_AUDIO)
                 if (needNotif) add(Manifest.permission.POST_NOTIFICATIONS)
             }
-            permissionLauncher.launch(perms.toTypedArray())
+            val msg = buildString {
+                if (needMic) append(getString(R.string.mic_rationale_msg))
+                if (needNotif) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(getString(R.string.notif_rationale_msg))
+                }
+            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.permission_rationale_title)
+                .setMessage(msg)
+                .setPositiveButton(R.string.permission_continue) { _, _ ->
+                    permissionLauncher.launch(perms.toTypedArray())
+                }
+                .setNegativeButton(R.string.cancel) { _, _ -> pendingStartAfterPermission = false }
+                .setOnCancelListener { pendingStartAfterPermission = false }
+                .show()
             return
         }
         viewModel.start()
@@ -197,7 +244,14 @@ class MainActivity : AppCompatActivity() {
             binding.previewCard.visibility = View.GONE
             if (requestPermission && !cameraPermissionRequested) {
                 cameraPermissionRequested = true
-                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(R.string.camera_rationale_title)
+                    .setMessage(R.string.camera_rationale_msg)
+                    .setPositiveButton(R.string.permission_continue) { _, _ ->
+                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .show()
             }
             return
         }
@@ -212,6 +266,21 @@ class MainActivity : AppCompatActivity() {
             },
         ).also { imageAssist = it }
         assist.start(this)
+    }
+
+    /** 画面辅助开关变化后的统一处理：重置相机授权标记、提示下次生效、同步取景。 */
+    private fun onImageAssistChanged() {
+        cameraPermissionRequested = false
+        if (viewModel.state.value.let {
+                it is TranslateManager.UiState.Active ||
+                    it is TranslateManager.UiState.Reconnecting ||
+                    it is TranslateManager.UiState.MicPaused
+            }
+        ) {
+            // session.update 只能发一次，开关改动必须等下一次建连
+            toast(getString(R.string.image_assist_next_session))
+        }
+        syncCamera()
     }
 
     private fun updatePreviewCardHeight() {
@@ -420,21 +489,23 @@ class MainActivity : AppCompatActivity() {
                     selectedPartner
                 }
                 settings.partnerLanguage = selectedPartner.code
-                val imageChanged = settings.imageAssist != dialog.switchImageAssist.isChecked
-                settings.imageAssist = dialog.switchImageAssist.isChecked
+                val wantImage = dialog.switchImageAssist.isChecked
+                val imageChanged = settings.imageAssist != wantImage
                 updateLangPair()
-                if (imageChanged) {
-                    cameraPermissionRequested = false
-                    if (viewModel.state.value.let {
-                            it is TranslateManager.UiState.Active ||
-                                it is TranslateManager.UiState.Reconnecting ||
-                                it is TranslateManager.UiState.MicPaused
+                if (wantImage && !settings.imageAssist) {
+                    // 开启画面辅助需就图像上传单独征得同意
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.image_assist_consent_title)
+                        .setMessage(R.string.image_assist_consent_msg)
+                        .setPositiveButton(R.string.agree_continue) { _, _ ->
+                            settings.imageAssist = true
+                            onImageAssistChanged()
                         }
-                    ) {
-                        // session.update 只能发一次，开关改动必须等下一次建连
-                        toast(getString(R.string.image_assist_next_session))
-                    }
-                    syncCamera()
+                        .setNegativeButton(R.string.cancel, null)
+                        .show()
+                } else {
+                    settings.imageAssist = wantImage
+                    if (imageChanged) onImageAssistChanged()
                 }
                 if (samePartner && settings.dialogMode) {
                     toast(getString(R.string.dialog_partner_same_hint, selectedPartner.displayName))

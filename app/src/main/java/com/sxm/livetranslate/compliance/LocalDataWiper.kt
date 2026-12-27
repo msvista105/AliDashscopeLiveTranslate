@@ -1,0 +1,24 @@
+package com.sxm.livetranslate.compliance
+
+import android.content.Context
+import com.sxm.livetranslate.AppSettings
+import com.sxm.livetranslate.data.SessionStore
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * 清除本机全部个人数据：会话与字幕（SQLite）、双轨录音与导出字幕（recordings 目录）、设置（含 API Key）。
+ * 本应用无账号体系，"删除我的数据"对应一次完整的本地清除。隐私同意决定保留，清除后不必重新同意。
+ */
+object LocalDataWiper {
+
+    suspend fun wipe(context: Context) = withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        val store = SessionStore(app)
+        store.listSessions().forEach { store.deleteSession(it.id) }
+        store.close()
+        File(app.getExternalFilesDir(null), "recordings").deleteRecursively()
+        AppSettings(app).clearAll()
+    }
+}

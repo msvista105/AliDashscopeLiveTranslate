@@ -8,3 +8,10 @@ build/
 /captures
 .externalNativeBuild
 .cxx
+
+# 签名材料 —— 绝不入库
+keystore.properties
+*.keystore
+*.jks
+*.pem
+*.p12

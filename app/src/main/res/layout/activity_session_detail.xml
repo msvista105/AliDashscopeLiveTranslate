@@ -11,6 +11,16 @@
         android:layout_height="?attr/actionBarSize"
         android:background="?attr/colorSurface" />
 
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="4dp"
+        android:text="@string/ai_generated_notice"
+        android:textAppearance="?attr/textAppearanceLabelSmall"
+        android:textColor="?android:attr/textColorTertiary" />
+
     <ScrollView
         android:id="@+id/scroll"
         android:layout_width="match_parent"

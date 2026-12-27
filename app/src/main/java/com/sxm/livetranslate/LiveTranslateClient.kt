@@ -33,6 +33,11 @@ class LiveTranslateClient(
     private val sourceBytesAlreadyWritten: Long = 0L,
     /** 是否把这条会话声明成「音频 + 图像」；session.update 只能发一次，建连时定死。 */
     private val imageInput: Boolean = false,
+    /** 以下四个注入点让协议层可在纯 JVM 单测中脱离 Android 框架运行。 */
+    private val base64Encode: (ByteArray) -> String = { Base64.encodeToString(it, Base64.NO_WRAP) },
+    private val base64Decode: (String) -> ByteArray = { Base64.decode(it, Base64.NO_WRAP) },
+    private val elapsedRealtime: () -> Long = { SystemClock.elapsedRealtime() },
+    private val urlBuilder: (workspaceId: String, useSingapore: Boolean) -> String = ::buildUrl,
 ) {
     enum class State { IDLE, CONNECTING, ACTIVE, FINISHING, CLOSED }
 
@@ -127,7 +132,7 @@ class LiveTranslateClient(
         sessionFinished = CompletableDeferred()
         failureMessage = null
 
-        val url = buildUrl(workspaceId, useSingapore)
+        val url = urlBuilder(workspaceId, useSingapore)
         val request = Request.Builder()
             .url(url)
             .header("Authorization", "Bearer $apiKey")
@@ -184,7 +189,7 @@ class LiveTranslateClient(
         if (state != State.ACTIVE) return
         val payload = JSONObject()
             .put("type", "input_image_buffer.append")
-            .put("image", Base64.encodeToString(jpeg, Base64.NO_WRAP))
+            .put("image", base64Encode(jpeg))
         try {
             send(payload.toString())
         } catch (_: IllegalStateException) {
@@ -197,7 +202,7 @@ class LiveTranslateClient(
         if (state != State.ACTIVE) return
         val payload = JSONObject()
             .put("type", "input_audio_buffer.append")
-            .put("audio", Base64.encodeToString(pcm16k, Base64.NO_WRAP))
+            .put("audio", base64Encode(pcm16k))
         try {
             send(payload.toString())
         } catch (_: IllegalStateException) {
@@ -287,6 +292,9 @@ class LiveTranslateClient(
         if (type == "error" || event.has("code")) {
             val msg = event.optString("message", event.toString())
             failureMessage = "服务端错误: $msg"
+            // 握手阶段收到 error 事件要立刻唤醒等待中的 awaitStep，避免白等 20s 超时
+            sessionCreated.complete(Unit)
+            sessionUpdated.complete(Unit)
             sessionFinished.complete(Unit)
             onError(failureMessage!!)
             return
@@ -302,7 +310,7 @@ class LiveTranslateClient(
             "input_audio_buffer.speech_started" -> {
                 val sourceId = event.optString("item_id")
                 if (sourceId.isNotEmpty()) {
-                    val now = SystemClock.elapsedRealtime()
+                    val now = elapsedRealtime()
                     val speaker = event.optString("speaker_id").takeIf { it.isNotEmpty() }
                     val streamStart = event.optLong("audio_start_ms", -1L)
                     synchronized(lock) {
@@ -375,7 +383,7 @@ class LiveTranslateClient(
             "response.audio.delta" -> {
                 val b64 = event.optString("delta")
                 if (b64.isNotEmpty()) {
-                    val pcm = Base64.decode(b64, Base64.NO_WRAP)
+                    val pcm = base64Decode(b64)
                     val startBytes = translatedBytes
                     translatedBytes += pcm.size
                     synchronized(lock) {
@@ -406,7 +414,7 @@ class LiveTranslateClient(
 
     private fun markEnded(sourceId: String) {
         if (sourceId.isEmpty()) return
-        val now = SystemClock.elapsedRealtime()
+        val now = elapsedRealtime()
         synchronized(lock) {
             val segment = segmentBySourceId[sourceId] ?: return
             if (segment.endedMono == 0L) segment.endedMono = now
