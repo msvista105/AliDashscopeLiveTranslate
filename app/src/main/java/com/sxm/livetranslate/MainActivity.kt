@@ -530,11 +530,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        syncCamera(requestPermission = false)
+        // 未同意隐私政策时只显示同意门禁，主界面与设置尚未初始化
+        if (::settings.isInitialized) syncCamera(requestPermission = false)
     }
 
     override fun onPause() {
         super.onPause()
+        if (!::binding.isInitialized) return
         // 相机只在前台跑：切走就停帧，避免后台持续推图烧 token
         imageAssist?.stop()
         binding.previewCard.visibility = View.GONE

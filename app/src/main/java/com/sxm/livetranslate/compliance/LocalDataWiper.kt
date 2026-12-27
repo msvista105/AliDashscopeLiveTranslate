@@ -3,6 +3,7 @@ package com.sxm.livetranslate.compliance
 import android.content.Context
 import com.sxm.livetranslate.AppSettings
 import com.sxm.livetranslate.data.SessionStore
+import com.sxm.livetranslate.service.TranslateManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -13,12 +14,15 @@ import kotlinx.coroutines.withContext
  */
 object LocalDataWiper {
 
-    suspend fun wipe(context: Context) = withContext(Dispatchers.IO) {
+    suspend fun wipe(context: Context): Boolean = withContext(Dispatchers.IO) {
         val app = context.applicationContext
+        // 会话仍在跑时不能删：TranslateManager 会继续写 SQLite/WAV，删完又会留下新数据
+        if (TranslateManager.hasRunningSession()) return@withContext false
         val store = SessionStore(app)
         store.listSessions().forEach { store.deleteSession(it.id) }
         store.close()
         File(app.getExternalFilesDir(null), "recordings").deleteRecursively()
         AppSettings(app).clearAll()
+        true
     }
 }

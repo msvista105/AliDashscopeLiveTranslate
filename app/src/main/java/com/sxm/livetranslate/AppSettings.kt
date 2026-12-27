@@ -118,9 +118,9 @@ class AppSettings(context: Context) {
 
     fun isReady(): Boolean = apiKey.isNotBlank()
 
-    /** 清除全部设置（含 API Key），用于"清除全部本地数据"。 */
+    /** 清除全部设置（含 API Key），用于"清除全部本地数据"。同步提交，避免刚提示已清除就被杀进程丢失删除。 */
     fun clearAll() {
-        prefs.edit().clear().apply()
+        prefs.edit().clear().commit()
     }
 
     /** 双语对话：会话中可一键把译文语言换成对方语言，两人各听自己懂的那种。 */

@@ -7,6 +7,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.sxm.livetranslate.R
 import com.sxm.livetranslate.databinding.ActivityAboutBinding
+import com.sxm.livetranslate.service.TranslateManager
 import kotlinx.coroutines.launch
 
 /** 关于页：版本、备案占位、合规文档入口与清除全部本地数据。 */
@@ -38,13 +39,26 @@ class AboutActivity : AppCompatActivity() {
             LegalActivity.start(this, LegalActivity.DOC_SDK, getString(R.string.sdk_list))
         }
         binding.btnWipe.setOnClickListener {
+            if (TranslateManager.hasRunningSession()) {
+                Snackbar.make(binding.root, R.string.wipe_stop_session_first, Snackbar.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
             MaterialAlertDialogBuilder(this)
                 .setTitle(R.string.wipe_data)
                 .setMessage(R.string.wipe_confirm)
                 .setPositiveButton(R.string.wipe_data) { _, _ ->
+                    binding.btnWipe.isEnabled = false
                     lifecycleScope.launch {
-                        LocalDataWiper.wipe(this@AboutActivity)
-                        Snackbar.make(binding.root, R.string.wipe_done, Snackbar.LENGTH_LONG).show()
+                        try {
+                            val wiped = LocalDataWiper.wipe(this@AboutActivity)
+                            Snackbar.make(
+                                binding.root,
+                                if (wiped) R.string.wipe_done else R.string.wipe_stop_session_first,
+                                Snackbar.LENGTH_LONG,
+                            ).show()
+                        } finally {
+                            binding.btnWipe.isEnabled = true
+                        }
                     }
                 }
                 .setNegativeButton(R.string.cancel, null)

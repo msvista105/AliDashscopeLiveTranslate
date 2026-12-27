@@ -76,6 +76,7 @@
     <string name="wipe_data">清除全部本地数据</string>
     <string name="wipe_confirm">将删除本机全部翻译历史、录音文件、导出字幕与设置（含 API Key），此操作不可恢复。是否继续？</string>
     <string name="wipe_done">已清除全部本地数据</string>
+    <string name="wipe_stop_session_first">翻译会话正在进行，请先停止翻译后再清除本地数据</string>
 
     <!-- 合规：AI 生成标识 -->
     <string name="ai_generated_notice">译文由人工智能生成，仅供参考</string>

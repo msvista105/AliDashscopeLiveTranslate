@@ -13,6 +13,7 @@ class SessionStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
     companion object {
         private const val DB_NAME = "live_translate.db"
         private const val DB_VERSION = 2
+        private const val SRT_AI_NOTICE = "本字幕由人工智能翻译生成，仅供参考"
     }
 
     class SessionRow(
@@ -219,9 +220,12 @@ class SessionStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
     fun exportSrt(sessionId: Long): String {
         val sb = StringBuilder()
         val segments = listSegments(sessionId).filter { it.translationText.isNotBlank() }
-        // 导出文件须含显式 AI 生成标识（《人工智能生成合成内容标识办法》），以首条字幕 cue 承载。
-        sb.append("1\n00:00:00,000 --> 00:00:02,000\n")
-        sb.append("本字幕由人工智能翻译生成，仅供参考\n\n")
+        if (segments.isEmpty()) {
+            // 导出文件须含显式 AI 生成标识（《人工智能生成合成内容标识办法》），无字幕时单独成 cue。
+            sb.append("1\n00:00:00,000 --> 00:00:02,000\n")
+            sb.append(SRT_AI_NOTICE).append("\n\n")
+            return sb.toString()
+        }
         for ((i, seg) in segments.withIndex()) {
             val naturalEnd = seg.endMs?.takeIf { it > seg.startMs }
                 ?: (seg.startMs + estimateDurationMs(seg))
@@ -232,9 +236,11 @@ class SessionStore(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 
             } else {
                 naturalEnd
             }
-            sb.append(i + 2).append('\n')
+            sb.append(i + 1).append('\n')
             sb.append(formatSrtTime(seg.startMs)).append(" --> ")
             sb.append(formatSrtTime(end)).append('\n')
+            // 标识并入首条字幕 cue，避免独立标识 cue 与开头 2 秒内的真实字幕重叠而被播放器吞掉。
+            if (i == 0) sb.append(SRT_AI_NOTICE).append('\n')
             if (seg.sourceText.isNotBlank()) {
                 sb.append(seg.sourceText).append('\n')
             }

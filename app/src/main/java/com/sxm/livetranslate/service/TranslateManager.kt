@@ -43,6 +43,9 @@ class TranslateManager private constructor(context: Context) {
             instance ?: synchronized(this) {
                 instance ?: TranslateManager(context.applicationContext).also { instance = it }
             }
+
+        /** 不创建单例的前提下判断是否有会话正在进行，供清除本地数据等前置校验。 */
+        fun hasRunningSession(): Boolean = instance?.isRunning == true
     }
 
     sealed class UiState {
@@ -111,6 +114,7 @@ class TranslateManager private constructor(context: Context) {
             _state.value is UiState.Active ||
             _state.value is UiState.Reconnecting ||
             _state.value is UiState.Switching ||
+            _state.value is UiState.MicPaused ||
             _state.value is UiState.Finishing
 
     /**

@@ -19,6 +19,6 @@ keytool -genkeypair -v \
 
 echo
 echo "完成。接下来："
-echo "  1. 复制 keystore.properties.template（工程根目录）为 keystore.properties"
-echo "  2. 填入 storeFile / storePassword / keyAlias / keyPassword"
-echo "  3. 运行：./gradlew assembleRelease"
+echo "  1. 在工程根目录复制 keystore.properties.template 为 keystore.properties"
+echo "  2. storeFile 保持 ../release.keystore，填入 storePassword / keyAlias / keyPassword"
+echo "  3. 在工程根目录运行：./gradlew assembleRelease"
